@@ -1,0 +1,14 @@
+{
+  "attack_ms": 800,
+  "block_ms": 800,
+  "attack_windows": [[0.30, 0.62], [0.32, 0.68]],
+  "damage": 25,
+  "reach": [[1.25, 0.42], [1.35, 0.63]],
+  "health": 100,
+  "hit_reaction_ms": 340,
+  "walk_speed": 3.55,
+  "walk_acceleration": 36.0,
+  "walk_braking": 50.0,
+  "body_radius": 0.29,
+  "deck_width": 13.2
+}

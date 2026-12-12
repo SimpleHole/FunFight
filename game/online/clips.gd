@@ -1,0 +1,124 @@
+extends RefCounted
+
+const Take = preload("res://game/motion/take.gd")
+const CACHE := "user://online_clips_v1"
+const BONES := 77
+const FRAMES := 31
+const BYTES := BONES * FRAMES * 8
+const CACHE_LIMIT := 64
+const SCALE := 32767.0
+
+static func bone_names(skeleton: Skeleton3D) -> PackedStringArray:
+	var result := PackedStringArray()
+	if skeleton == null:
+		return result
+	for i in skeleton.get_bone_count():
+		var name := str(skeleton.get_bone_name(i))
+		# Spring chains are simulated locally and are outside the SOMA clip format.
+		if not name.begins_with("Spring_"):
+			result.append(name)
+	result.sort()
+	return result
+
+static func digest(data: PackedByteArray) -> String:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(data)
+	return context.finish().hex_encode()
+
+static func is_digest(id: String) -> bool:
+	if id.length() != 64:
+		return false
+	for i in id.length():
+		if not "0123456789abcdef".contains(id[i]):
+			return false
+	return true
+
+static func encode(take: Take, move: Dictionary, bones: PackedStringArray) -> PackedByteArray:
+	var data := PackedByteArray()
+	if take == null or bones.size() != BONES:
+		return data
+	for bone in bones:
+		if not take.rotations.has(bone):
+			return data
+	data.resize(BYTES)
+	var offset := 0
+	for bone in bones:
+		for frame in FRAMES:
+			var fraction := float(frame) / (FRAMES - 1)
+			var rotation := take.sample(bone, take.source_time(move, fraction)).normalized()
+			if not rotation.is_finite() or not is_equal_approx(rotation.length_squared(), 1.0):
+				return PackedByteArray()
+			for component: float in [rotation.x, rotation.y, rotation.z, rotation.w]:
+				data.encode_s16(offset, roundi(component * SCALE))
+				offset += 2
+	return data
+
+static func decode(data: PackedByteArray, bones: PackedStringArray) -> Take:
+	if data.size() != BYTES or bones.size() != BONES:
+		return null
+	var take := Take.new()
+	take.clip = Animation.new()
+	take.clip.length = 1.0
+	var offset := 0
+	for bone in bones:
+		var track := take.clip.add_track(Animation.TYPE_ROTATION_3D)
+		take.clip.track_set_path(track, NodePath("Skeleton3D:" + bone))
+		take.rotations[bone] = track
+		for frame in FRAMES:
+			var rotation := Quaternion(data.decode_s16(offset) / SCALE, data.decode_s16(offset + 2) / SCALE,
+				data.decode_s16(offset + 4) / SCALE, data.decode_s16(offset + 6) / SCALE)
+			if absf(rotation.length_squared() - 1.0) > .0005:
+				return null
+			take.clip.rotation_track_insert_key(track, float(frame) / (FRAMES - 1), rotation.normalized())
+			offset += 8
+	return take
+
+static func valid_binary(data: PackedByteArray) -> bool:
+	if data.size() != BYTES:
+		return false
+	for offset in range(0, BYTES, 8):
+		var x := data.decode_s16(offset)
+		var y := data.decode_s16(offset + 2)
+		var z := data.decode_s16(offset + 4)
+		var w := data.decode_s16(offset + 6)
+		var magnitude := x * x + y * y + z * z + w * w
+		if magnitude < 32760 * 32760 or magnitude > 32774 * 32774:
+			return false
+	return true
+
+static func cached(id: String, bones: PackedStringArray, directory := CACHE) -> Take:
+	if not is_digest(id):
+		return null
+	return load_verified(directory.path_join(id + ".bin"), id, bones)
+
+static func load_verified(path: String, id: String, bones: PackedStringArray) -> Take:
+	if not FileAccess.file_exists(path):
+		return null
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() != BYTES:
+		return null
+	var data := file.get_buffer(BYTES)
+	return decode(data, bones) if digest(data) == id else null
+
+static func store(id: String, data: PackedByteArray, directory := CACHE) -> void:
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		return
+	var path := directory.path_join(id + ".bin")
+	var staging := path + ".%d.tmp" % OS.get_process_id()
+	var file := FileAccess.open(staging, FileAccess.WRITE)
+	if file == null:
+		return
+	var written := file.store_buffer(data)
+	file.close()
+	if not written or DirAccess.rename_absolute(staging, path) != OK:
+		DirAccess.remove_absolute(staging)
+		return
+	var files := Array(DirAccess.get_files_at(directory)).filter(func(name: String):
+		return name.ends_with(".bin") and is_digest(name.get_basename()))
+	if files.size() <= CACHE_LIMIT:
+		return
+	files.sort_custom(func(a: String, b: String):
+		return FileAccess.get_modified_time(directory.path_join(a)) < FileAccess.get_modified_time(directory.path_join(b)))
+	for i in files.size() - CACHE_LIMIT:
+		DirAccess.remove_absolute(directory.path_join(files[i]))
