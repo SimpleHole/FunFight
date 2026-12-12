@@ -1,0 +1,56 @@
+# Godot caches, import metadata and exports
+.godot/
+*.import
+/android/
+/releases/
+/export_presets.cfg
+export_credentials.cfg
+*.pck
+
+# Local environment files
+.env
+.env.*
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local tools and system metadata
+/.dcc-mcp/
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+.project.godot.write-claim-*
+
+# Documentation and development-only projects
+*.[mM][dD]
+!/README.md
+/Mimic/
+/vid2anim/
+/gdextension/
+/motion_lab/
+/addons/
+/reference/
+
+# Artwork, models and videos
+/game/assets/
+/game/motion/soma_template.bin
+/characters/*/studio/
+*.blend
+*.glb
+*.gltf
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.svg
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
