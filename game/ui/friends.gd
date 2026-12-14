@@ -1,7 +1,7 @@
 extends Control
 
-signal invite_requested(player_id: String)
-signal join_requested(code: String)
+signal invite_requested(player_id: String, mode: int, share: bool)
+signal join_requested(code: String, mode: int, share: bool)
 
 const UiStyle = preload("res://game/ui/skin.gd")
 const Friends = preload("res://game/online/friends_client.gd")
@@ -15,6 +15,7 @@ var _list: VBoxContainer
 var _feedback: Label
 var _requests := false
 var _selected := ""
+var _mode := 2
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -117,9 +118,27 @@ func _show_friends() -> void:
 		entry.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_list.add_child(entry)
 		if id == _selected:
-			var invite := UiStyle.button("Пригласить на дуэль", func(): invite_requested.emit(id), true)
+			var mode := OptionButton.new()
+			mode.add_item("Обычная дуэль")
+			mode.add_item("Что выпало, тем и дерись")
+			mode.add_item("Арсенал · 6 атак, парирование и рывки")
+			mode.select(_mode)
+			_list.add_child(mode)
+			var share := _share_option()
+			share.visible = _mode == 1
+			mode.item_selected.connect(func(index: int):
+				_mode = index
+				share.visible = index == 1
+			)
+			var invite := UiStyle.button("Пригласить на дуэль", func(): invite_requested.emit(id, mode.selected, share.button_pressed), true)
 			invite.disabled = not social.connected or not friend.online
 			_list.add_child(invite)
+
+func _share_option() -> CheckBox:
+	var share := CheckBox.new()
+	share.text = "Добавить мои слоты в раздачу этого матча"
+	_list.add_child(share)
+	return share
 
 func _select_friend(id: String) -> void:
 	_selected = "" if _selected == id else id
@@ -130,8 +149,11 @@ func _show_requests() -> void:
 		_list.add_child(UiStyle.title("Новых заявок и приглашений нет", 16, UiStyle.MUTED))
 	for invite: Dictionary in social.invites:
 		var code: String = invite.code
-		var row := _entry("%s приглашает на дуэль" % invite.name)
-		row.add_child(UiStyle.button("Принять дуэль", func(): join_requested.emit(code), true))
+		var mode := maxi(0, ["classic", "random", "trial"].find(invite.get("mode", "classic")))
+		var row := _entry("%s · %s" % [invite.name, ["Дуэль", "Раздача", "Арсенал"][mode]])
+		var share := _share_option()
+		share.visible = mode == 1
+		row.add_child(UiStyle.button("Принять дуэль", func(): join_requested.emit(code, mode, share.button_pressed), true))
 	for request: Dictionary in social.incoming:
 		var id: String = request.id
 		var row := _entry(request.name)

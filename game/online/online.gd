@@ -42,6 +42,13 @@ var _clips := [{}, {}]
 var _missing: Dictionary = {}
 var _models: Dictionary = {}
 var _pending_models: Dictionary = {}
+var initial_mode := 2
+var share_on_open := false
+var _mode := OptionButton.new()
+var _victories := [{}, {}]
+var _public_ids := []
+var _share := CheckBox.new()
+var _rematch: Button
 var _side := 0
 var _token := ""
 var _ready_sent := false
@@ -108,6 +115,16 @@ func _ready() -> void:
 	_invite_row.add_child(UiStyle.button("Скопировать", func(): DisplayServer.clipboard_set(_invite.text)))
 	_buttons = UiStyle.column(10)
 	content.add_child(_buttons)
+	_mode.add_item("Обычная дуэль")
+	_mode.add_item("Что выпало, тем и дерись · общий каталог")
+	_mode.add_item("Арсенал · 6 атак, парирование и рывки")
+	_mode.select(initial_mode)
+	_buttons.add_child(_mode)
+	_share.text = "Добавить мои слоты в раздачу этого матча"
+	_share.visible = _mode.selected == 1
+	_share.button_pressed = share_on_open
+	_mode.item_selected.connect(func(index: int): _share.visible = index == 1)
+	_buttons.add_child(_share)
 	_buttons.add_child(UiStyle.button("Найти соперника", func(): _begin("queue"), true))
 	_buttons.add_child(UiStyle.button("Создать приватное лобби", func(): _begin("create")))
 	var join_row := UiStyle.row(8)
@@ -166,6 +183,9 @@ func _prepare_intent(kind: String, code: String) -> void:
 	var moves := []
 	for slot in 4:
 		var move := profiles.equipped(slot)
+		if _mode.selected == 1 and not _share.button_pressed and (kind != "join" or not join_on_open.is_empty()):
+			moves.append("s%d" % slot)
+			continue
 		if move.is_empty():
 			moves.append("")
 		elif move.has("standard"):
@@ -179,7 +199,7 @@ func _prepare_intent(kind: String, code: String) -> void:
 			var id := Clips.digest(data)
 			_own_assets[id] = data
 			moves.append(id)
-	_intent = {"t": kind, "v": int(Catalog.protocol), "hero": hero,
+	_intent = {"advanced": true, "share": _share.visible and _share.button_pressed, "mode": ["classic", "random", "trial"][_mode.selected], "t": kind, "v": int(Catalog.protocol), "hero": hero,
 		"hero_version": Catalog.hero_versions[hero], "moves": moves, "code": code}
 	if social != null:
 		social.attach_to(_intent)
@@ -199,6 +219,12 @@ func _message(msg: Dictionary) -> void:
 					_back_to_lobby("Обновите игру до версии сервера.")
 				return
 			if _phase == "connecting":
+				if not msg.get("advanced", false) and _intent.mode == "trial" and _intent.t != "join":
+					if search_on_open:
+						_intent.mode = "classic"
+					else:
+						_back_to_lobby("Сервер ещё не поддерживает «Арсенал». Выберите обычную дуэль.")
+						return
 				_net.send(_intent)
 			elif _phase == "fight" and _resume_until > 0:
 				_net.send({"t": "resume", "token": _token})
@@ -213,6 +239,25 @@ func _message(msg: Dictionary) -> void:
 			_ui()
 		"paired":
 			_prepare_match(msg)
+		"restart":
+			if _phase == "result" and _duel != null:
+				_token = str(msg.token)
+				remove_child(_duel)
+				_duel.queue_free()
+				_start_duel()
+		"requested":
+			if is_instance_valid(_rematch) and not _rematch.disabled:
+				_rematch.text = "Принять реванш"
+		"declined":
+			_declined()
+		"deal":
+			if _phase == "fight":
+				for library: Dictionary in _clips:
+					for key in library.keys():
+						if key not in _players[0].moves and key not in _players[1].moves:
+							library.erase(key)
+				_public_ids = msg.ids
+				_duel.slots = msg.slots
 		"upload":
 			var id := str(msg.id)
 			if _phase == "loading" and _own_assets.has(id):
@@ -256,6 +301,14 @@ func _prepare_match(msg: Dictionary) -> void:
 	_side = int(msg.side)
 	_token = str(msg.token)
 	_players = msg.players
+	_intent.mode = msg.get("mode", "classic")
+	_intent.advanced = msg.get("advanced", false)
+	_victories = [{}, {}]
+	var victory: Dictionary = profiles.profile.get("victory", {})
+	if not victory.is_empty() and FileAccess.file_exists(profiles.motion_path(victory)):
+		var packet := Clips.victory_packet(resolve_take.call(victory), victory, _bones)
+		if not packet.is_empty():
+			_net.send_binary(packet)
 	_ready_sent = false
 	_invite.text = ""
 	_elapsed.text = ""
@@ -297,9 +350,27 @@ func _prepare_match(msg: Dictionary) -> void:
 	_update_loading()
 
 func _receive_clip(packet: PackedByteArray) -> void:
-	if _phase != "loading" or packet.size() != Clips.BYTES + 32:
+	if _phase == "loading" and packet.size() == Clips.DANCE_BYTES + 33 and packet[0] < 2:
+		var body := packet.slice(33)
+		var ms := body.decode_u16(0)
+		if ms > 0 and ms <= 5000 and Clips.digest(body) == packet.slice(1, 33).hex_encode():
+			var dance := Clips.decode(body.slice(2), _bones, Clips.DANCE_FRAMES)
+			if dance != null:
+				_victories[packet[0]] = {"take": dance, "seconds": ms * .001}
+		return
+	if packet.size() != Clips.BYTES + 32 or _phase not in ["fight", "loading"]:
 		return
 	var id := packet.slice(0, 32).hex_encode()
+	if _phase == "fight":
+		if id in _public_ids:
+			_public_ids.erase(id)
+			var clip := packet.slice(32)
+			if Clips.digest(clip) == id:
+				var motion := Clips.decode(clip, _bones)
+				if motion != null:
+					for library: Dictionary in _clips:
+						library[id] = motion
+		return
 	if not _missing.has(id):
 		return
 	var data := packet.slice(32)
@@ -348,6 +419,14 @@ func _start_duel() -> void:
 	_duel.arena = arena
 	_duel.side = _side
 	_duel.clips = _clips
+	_duel.mode = _intent.mode
+	_duel.advanced = _intent.advanced
+	_duel.keys = profiles.profile.keys
+	_duel.hero = _players[_side].hero
+	if _intent.mode == "random":
+		for library: Dictionary in _clips:
+			_clips[0].merge(library)
+			_clips[1].merge(library)
 	for player: Dictionary in _players:
 		var hero: String = player.hero
 		_duel.names.append(Heroes.display_name(hero, Heroes.path_for(hero)))
@@ -373,7 +452,15 @@ func _cancel_pressed() -> void:
 	_leave_until = Time.get_ticks_msec() + 500
 	_net.send({"t": "leave"})
 
+func _declined() -> void:
+	if is_instance_valid(_rematch):
+		_rematch.disabled = true
+		_rematch.text = "Соперник вышел"
+
 func _lost() -> void:
+	if _phase == "result":
+		_declined()
+		return
 	if _leave_until > 0:
 		_return_to_menu()
 	elif _phase == "fight":
@@ -387,7 +474,8 @@ func _lost() -> void:
 
 func _result(winner: int, reason: String, opponent := "") -> void:
 	_phase = "result"
-	_net.stop()
+	if reason != "fight":
+		_net.stop()
 	_token = ""
 	_result_opponent = opponent
 	var description := ""
@@ -411,7 +499,14 @@ func _result(winner: int, reason: String, opponent := "") -> void:
 		var actions := UiStyle.column(6)
 		var buttons := UiStyle.row(8)
 		actions.add_child(buttons)
-		_friend_button = UiStyle.button("Запрос дружбы", _request_opponent, true)
+		if reason == "fight":
+			_rematch = UiStyle.button("Реванш", func():
+				_rematch.disabled = true
+				_rematch.text = "Ждём ответа…"
+				_net.send({"t": "rematch"})
+			, true)
+			buttons.add_child(_rematch)
+		_friend_button = UiStyle.button("Запрос дружбы", _request_opponent)
 		_friend_button.size_flags_horizontal = SIZE_EXPAND_FILL
 		buttons.add_child(_friend_button)
 		buttons.add_child(UiStyle.button("Выйти", _return_to_menu))
@@ -420,6 +515,8 @@ func _result(winner: int, reason: String, opponent := "") -> void:
 		actions.add_child(_friend_status)
 		_update_result_friend()
 		_duel.show_result(title, description, actions)
+		if winner >= 0:
+			_duel.celebrate(winner, _victories[winner])
 	else:
 		_title.text = title
 		_status.text = description

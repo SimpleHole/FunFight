@@ -35,6 +35,20 @@ func run() -> void:
 	if _test_friends and not await _add_by_id(a, b):
 		return
 	if not _fixture.is_empty():
+		var path := _fixture.path_join("fighter.glb")
+		var dance := Take.load_file(path) as Take
+		if dance == null:
+			push_error("Fixture must contain a 77-track SOMA fighter.glb")
+			quit(1)
+			return
+		a._show_studio(true)
+		var studio = a._screen.get_child(-1)
+		studio._kind.select(2)
+		studio._import_video(path)
+		_check(is_equal_approx(studio._preview.duration, minf(5.0, dance.length())), "victory preview uses source length")
+		studio._save()
+		_check(not a.profiles.profile.victory.is_empty() and a.profiles.profile.moves.is_empty(), "personal victory slot")
+		a._show_menu()
 		var move := str(a.profiles.save_import("online smoke", "Тестовый удар", "attack",
 			_fixture.path_join("fighter.glb")))
 		if not a.profiles.assign(move, 0) or move.is_empty():
@@ -53,6 +67,7 @@ func run() -> void:
 	_press(b._screen, "Лобби")
 	left = _online(a)
 	var right := _online(b)
+	_toolbar_classic(left)
 	_press(left, "Создать приватное лобби")
 	if not await _until(func(): return left._phase == "waiting" and left._invite.text.length() == 8, "invite code"):
 		return
@@ -65,6 +80,8 @@ func run() -> void:
 		and b.arena.actor.fighter_id == Heroes.DEMON_ID and b.arena.rival.fighter_id == Heroes.RED_FIGHTER_ID,
 		"both hero models")
 	if not _fixture.is_empty():
+		_check(not right._victories[0].is_empty() and left._victories[0].seconds == right._victories[0].seconds, "verified personal victory on both clients")
+		_check(a.profiles.set_victory(), "reset victory to default")
 		var id: String = left._duel.slots[0][0]
 		var original := Take.load_file(_fixture.path_join("fighter.glb")) as Take
 		var received := right._clips[0].get(id) as Take
@@ -103,7 +120,7 @@ func run() -> void:
 	for number in range(1, 4):
 		if number > 1:
 			if not await _until(func():
-				return int(left._duel._last["round"]) == number and int(left._duel._last.tick) < 0,
+				return int(left._duel._last["round"]) == number and int(right._duel._last["round"]) == number and int(left._duel._last.tick) < 0,
 				"round %d resets with a countdown" % number, 7.0):
 				return
 			_check(int(left._duel._last.f[0][3]) == 100 and int(right._duel._last.f[1][3]) == 100,
@@ -131,8 +148,32 @@ func run() -> void:
 			return
 		await create_timer(5.7).timeout
 		_check(left._phase == "result" and right._phase == "result", "result stays until Exit")
-	_press(left._duel, "Выйти")
+	_check(a.arena.spotlight == a.arena.actor and b.arena.spotlight == b.arena.rival, "both cameras follow winner")
+	_press(left._duel, "Реванш")
+	if not await _until(func(): return right._rematch.text == "Принять реванш", "rematch offer"):
+		return
+	_press(right._duel, "Принять реванш")
+	if not await _until(func(): return left._phase == "fight" and right._phase == "fight", "rematch starts"):
+		return
+	_check(a.arena.rival.visible and b.arena.actor.visible, "fighters visible after rematch")
+	if not await _round_active(left, 1) or not await _approach(left):
+		return
+	_slot(left, 0)
+	_slot(right, 0)
+	if not await _until(func(): return int(left._duel._last.f[0][3]) == 75 and int(right._duel._last.f[1][3]) == 75, "both attacks land on two clients"):
+		return
+	if not await _win_round(right, left, 3):
+		return
+	if not await _round_active(left, 2) or not await _approach(left) or not await _win_round(right, left):
+		return
+	if not await _until(func(): return right._phase == "result" and left._phase == "result", "second player wins rematch"):
+		return
+	_check(b.arena.spotlight == b.arena.actor and a.arena.spotlight == a.arena.rival and right._duel._celebration.is_empty(), "default victory on rematch")
+	_press(left._duel, "Реванш")
 	_press(right._duel, "Выйти")
+	if not await _until(func(): return left._rematch.text == "Соперник вышел", "exit cancels offer"):
+		return
+	_press(left._duel, "Выйти")
 	if not await _until(func(): return a._page == "menu" and b._page == "menu", "exit returns to main menu"):
 		return
 	_check(a.arena.rival == null and b.arena.rival == null, "opponent nodes released")
@@ -152,6 +193,28 @@ func run() -> void:
 	if not _fixture.is_empty():
 		var id: String = left._duel.slots[left._side][0]
 		_check(downloads[0] == 0 and right._clips[left._side].get(id) != null, "cached clip skips transfer")
+	_check(left._duel.advanced and right._duel.advanced, "advanced combat negotiated")
+	if not await _round_active(left, 1) or not await _approach(left):
+		return
+	var stops := [0, 0]
+	for client in [left, right]:
+		var idx: int = client._side
+		client._net.received.connect(func(message: Dictionary):
+			if message.t == "state" and int(message.get("freeze", 0)) > 0:
+				stops[idx] = maxi(stops[idx], int(message.freeze))
+		)
+	_slot(right, 2)
+	if not await _until(func(): return int(left._duel._last.f[right._side][12]) == 2, "high guard"):
+		return
+	var input := InputEventKey.new()
+	input.pressed = true
+	input.ctrl_pressed = true
+	input.physical_keycode = KEY_J
+	left._duel._unhandled_input(input)
+	if not await _until(func(): return int(right._duel._last.f[right._side][13]) == 0, "piercing breaks guard"):
+		return
+	if not await _until(func(): return stops == [6, 6], "clients agree on guard break hitstop"):
+		return
 	b._show_menu()
 	if not await _until(func(): return left._phase == "result", "disconnect resolves the match", 16.0):
 		return
@@ -202,20 +265,30 @@ func _accept_friend(a: Node, b: Node) -> bool:
 			and b._friends.friends.size() == 1 and a._friends.friends[0].online,
 		"same player and friends after automatic reconnect")
 
+func _toolbar_classic(client: Online) -> void:
+	client._mode.select(0)
+	client._mode.item_selected.emit(0)
+
 func _friend_invite(a: Node, b: Node) -> bool:
 	_press(a._screen, "ДРУЗЬЯ")
 	_press(a._screen, "fighter-b  ·  В сети")
+	var selector := a._screen.find_children("*", "OptionButton", true, false)[0] as OptionButton
+	selector.select(1)
+	selector.item_selected.emit(1)
+	var share := a._screen.find_children("*", "CheckBox", true, false)[0] as CheckBox
+	share.button_pressed = true
 	_press(a._screen, "Пригласить на дуэль")
 	if not await _until(func(): return b._friends.invites.size() == 1, "friend receives a private lobby invitation"):
 		return false
+	_check(b._friends.invites[0].mode == "random", "friend sees mode before joining")
 	_press(b._screen, "ДРУЗЬЯ •")
 	_press(b._screen, "🔔  •")
 	_press(b._screen, "Принять дуэль")
 	return await _until(func():
 		var left := _online(a)
 		var right := _online(b)
-		return left != null and right != null and left._phase == "fight" and right._phase == "fight",
-		"friend invitation starts a duel")
+		return left != null and right != null and left._phase == "fight" and right._phase == "fight" and left._duel._hand != null and right._duel._hand != null and left._duel.slots == right._duel.slots,
+		"friend invitation starts a random duel with previews")
 
 func _round_active(client: Online, number: int) -> bool:
 	var started := func():
@@ -231,8 +304,8 @@ func _approach(client: Online) -> bool:
 	Input.action_release(Controls.ACTIONS[0])
 	return reached
 
-func _win_round(attacker: Online, defender: Online) -> bool:
-	for strike in 4:
+func _win_round(attacker: Online, defender: Online, remaining := 4) -> bool:
+	for strike in range(4 - remaining, 4):
 		var both_free := func():
 			var frames: Array = attacker._duel._last.f
 			return int(frames[0][5]) == -1 and int(frames[1][5]) == -1

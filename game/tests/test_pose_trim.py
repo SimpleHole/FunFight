@@ -192,6 +192,27 @@ class FirstMoveTest(unittest.TestCase):
                 engine = gemx.return_value.__enter__.return_value
                 engine.infer.side_effect = pose_at
                 engine.parents = parents
+                dance = [(i / 30, 1, 1, bytes(3)) for i in range(181)]
+                decoder.return_value.__enter__.return_value.frames.return_value = iter(dance)
+                def two_moves(_, timestamp_us, *_frame):
+                    t = timestamp_us / 1_000_000
+                    angle = motion(t, 1, .25, .1, .25) + motion(t, 4, .25, .1, .25)
+                    return None, (math.sin(angle), 0, 0, math.cos(angle)) * 77
+                engine.infer.side_effect = two_moves
+                worker.convert(root / "dance.mp4", root, "victory", worker.Progress(root), lambda: None)
+                metadata = json.loads((root / "clip.json").read_text())
+                self.assertEqual((metadata["kind"], metadata["seconds"]), ("victory", 5))
+                data = (root / "fighter.glb").read_bytes()
+                size = struct.unpack_from("<I", data, 12)[0]
+                model = json.loads(data[20:20 + size])
+                track = model["animations"][0]["samplers"][0]["output"]
+                accessor = model["accessors"][track]
+                offset = model["bufferViews"][accessor["bufferView"]]["byteOffset"] + 28 + size
+                for second in (1.3, 4.3):
+                    index = round(second * (accessor["count"] - 1) / 5)
+                    self.assertGreater(struct.unpack_from("<f", data, offset + 16 * index)[0], .5)
+                decoder.return_value.__enter__.return_value.frames.return_value = iter(frames)
+                engine.infer.side_effect = pose_at
                 worker.convert(root / "video.mp4", root, "attack", worker.Progress(root), lambda: None)
 
             result = (root / "fighter.glb").read_bytes()

@@ -28,6 +28,7 @@ RECONNECT_SECONDS = 12
 WINS_TO_MATCH = 2
 ROUND_BREAK_TICKS = 2 * TICK_RATE
 ASSET_SIZE = CLIP_SIZE
+VICTORY_SIZE = 151 * 77 * 8 + 2
 DIGEST = re.compile(r"[a-f0-9]{64}")
 INVITE = re.compile(r"[A-F0-9]{8}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -46,6 +47,12 @@ def encode(message):
 
 class Player:
     def __init__(self, peer):
+        self.partner = None
+        self.agreed = False
+        self.advanced = False
+        self.share = False
+        self.mode = "classic"
+        self.victory_sent = False
         self.id = secrets.token_hex(16)
         self.peer = peer
         self.match = None
@@ -101,7 +108,12 @@ class Peer:
 
 
 class Match:
-    def __init__(self, players, now):
+    def __init__(self, players, now, exchange=None):
+        self.exchange = exchange
+        self.mode = players[0].mode if players else "classic"
+        self.advanced = self.mode != "classic" and all(p.advanced for p in players)
+        self.deal = []
+        self.public = {}
         self.players = players
         self.loading_deadline = now + 45
         self.assets = {}
@@ -113,12 +125,42 @@ class Match:
         self.round_decider = ""
         self.break_ticks = 0
 
+    def start_round(self, rules):
+        self.bout = Bout(rules, self.mode == "trial" and not self.advanced, self.advanced)
+        self.deal = [p.loadout["moves"] for p in self.players]
+        if self.mode != "random":
+            return
+        self.bout.clock = -5 * TICK_RATE
+        self.public.clear()
+        self.deal = [[], []]
+        for offset, kind in ((0, "attack"), (2, "block")):
+            pool = {f"s{offset}", f"s{offset+1}"}
+            for p in self.players:
+                if p.share:
+                    pool.update(filter(None, p.loadout["moves"][offset:offset+2]))
+            try:
+                available = self.exchange.draw(kind) if self.exchange else {}
+            except sqlite3.Error:
+                available = {}
+            pool.update(available)
+            for hand in self.deal:
+                hand.extend(secrets.SystemRandom().sample(sorted(pool), 2))
+                self.public.update({key: available[key] for key in hand if key in available})
+        for p in self.players:
+            self.send_deal(p.peer)
+
+    def send_deal(self, peer):
+        if self.mode == "random":
+            peer.send("deal", slots=self.deal, ids=list(self.public), round=self.round_number)
+            for key, data in self.public.items():
+                peer.enqueue(bytes.fromhex(key) + data)
+
     def advance(self, rules):
         if self.break_ticks:
             self.break_ticks -= 1
             if self.break_ticks == 0:
-                self.bout = Bout(rules)
                 self.round_number += 1
+                self.start_round(rules)
                 self.round_winner = -1
                 self.round_decider = ""
             return None
@@ -140,6 +182,7 @@ class Match:
     def snapshot(self):
         return encode({
             "t": "state", "tick": self.bout.clock,
+            "freeze": self.bout.freeze, "slow": self.bout.slow,
             "left": max(0, ROUND_TICKS - max(0, self.bout.clock)),
             "round": self.round_number, "wins": self.wins,
             "round_winner": self.round_winner, "decider": self.round_decider,
@@ -216,7 +259,7 @@ class Game:
         peer = Peer(socket, ip, monotonic())
         self.peers.add(peer)
         writer = asyncio.create_task(peer.write())
-        peer.send("connected", v=self.catalog["protocol"])
+        peer.send("connected", v=self.catalog["protocol"], advanced=True)
         try:
             async for raw in socket:
                 now = monotonic()
@@ -281,13 +324,27 @@ class Game:
             peer.send("pong", stamp=stamp)
             return True
         if kind in ("queue", "create", "join", "resume"):
+            self.end_pair(player)
             if now < peer.next_intent:
                 return False
             peer.next_intent = now + .5
             if kind == "resume":
                 return self.resume(peer, message.get("token"), now)
             return self.matchmake(peer, kind, message, now)
+        if kind == "rematch":
+            other = player.partner
+            if other is None:
+                peer.send("declined")
+            elif not player.agreed:
+                player.agreed = True
+                if other.agreed:
+                    players = sorted((player, other), key=lambda p: p.side)
+                    self.pair(players, now, replay=True)
+                else:
+                    other.peer.send("requested")
+            return True
         if kind == "leave":
+            self.end_pair(player)
             self.dequeue(player)
             if player.match is not None:
                 self.forfeit(player, "left")
@@ -300,7 +357,7 @@ class Game:
             axis, slot = message.get("axis"), message.get("slot")
             round_number = message.get("round")
             if (type(axis) is not int or axis not in (-1, 0, 1)
-                    or type(slot) is not int or not -1 <= slot <= 3
+                    or type(slot) is not int or not -1 <= slot <= (10 if match.advanced else 3)
                     or type(round_number) is not int or not 1 <= round_number < 2 * WINS_TO_MATCH):
                 return False
             if (match.bout is not None and match.bout.clock >= 0 and not match.break_ticks
@@ -308,8 +365,10 @@ class Game:
                 fighter = match.bout.fighters[match.players.index(player)]
                 fighter.axis = axis
                 player.last_input = now
-                if slot >= 0 and player.loadout["moves"][slot] and fighter.request < 0:
-                    fighter.request = slot
+                if slot >= 0 and fighter.request < 0 and not match.bout.slow:
+                    base = self.rules["techniques"][slot]["slot"] if match.advanced else slot
+                    if slot >= 8 or match.deal[player.side][base]:
+                        fighter.request = slot
             return True
         if kind == "want":
             return self.request_assets(player, message.get("ids"))
@@ -317,8 +376,8 @@ class Game:
             player.ready = True
             if all(p.ready for p in match.players):
                 match.assets.clear()
-                match.bout = Bout(self.rules)
                 match.send("start")
+                match.start_round(self.rules)
             else:
                 peer.send("ready")
             return True
@@ -345,6 +404,11 @@ class Game:
         if not self.verify_loadout(message):
             peer.send("error", code="loadout")
             return True
+        player.advanced = message.get("advanced") is True
+        player.share = message.get("share") is True
+        player.mode = message.get("mode", "classic")
+        if player.mode not in ("classic", "random", "trial"):
+            return False
         player.social_id = ""
         if self.friends is not None and message.get("friend_key"):
             try:
@@ -366,9 +430,9 @@ class Game:
                 peer.send("error", code="invalid_code")
                 return True
         elif kind == "queue":
-            other = self.db.execute(
-                "SELECT player FROM waiting WHERE code IS NULL AND expires>? ORDER BY joined LIMIT 1",
-                (now,)).fetchone()
+            other = next((row for row in self.db.execute(
+                "SELECT player FROM waiting WHERE code IS NULL AND expires>? ORDER BY joined",
+                (now,)) if self.waiting_players[row[0]].mode == player.mode), None)
         elif kind == "create":
             if message.get("invite_id"):
                 recipient = message["invite_id"]
@@ -382,23 +446,45 @@ class Game:
         if other:
             opponent = self.waiting_players[other[0]]
             self.dequeue(opponent)
-            match = Match([opponent, player], now)
-            self.matches.add(match)
-            for side, fighter in enumerate(match.players):
-                fighter.match = match
-                fighter.token = secrets.token_urlsafe(32)
-                self.tokens[fighter.token] = fighter
-                fighter.peer.send("paired", side=side, token=fighter.token,
-                                  players=[p.loadout for p in match.players])
+            if opponent.mode == "random":
+                for participant in (opponent, player):
+                    if not participant.share:
+                        participant.loadout["moves"] = ["s0", "s1", "s2", "s3"]
+            self.pair([opponent, player], now)
         else:
             self.waiting_players[player.id] = player
             timeout = 180 if code else 120
             self.db.execute("INSERT INTO waiting VALUES(?,?,?,?)", (player.id, code, now, now + timeout))
             if recipient:
                 player.invited_id, player.invite_code = recipient, code
-                self.friends.invite(player.social_id, recipient, code)
+                self.friends.invite(player.social_id, recipient, code, player.mode)
             peer.send("waiting", code=code or "", timeout=timeout)
         return True
+
+    def pair(self, players, now, replay=False):
+        match = Match(players, now, self.exchange)
+        self.matches.add(match)
+        for side, fighter in enumerate(players):
+            fighter.partner = None
+            fighter.agreed = fighter.victory_sent = False
+            fighter.mode = match.mode
+            fighter.side = side
+            fighter.match = match
+            fighter.token = secrets.token_urlsafe(32)
+            self.tokens[fighter.token] = fighter
+            fighter.peer.send("restart" if replay else "paired", side=side, token=fighter.token,
+                              mode=match.mode, advanced=match.advanced, players=[p.loadout for p in players])
+        if replay:
+            match.start_round(self.rules)
+
+    @staticmethod
+    def end_pair(player):
+        other = player.partner
+        if other:
+            player.partner = other.partner = None
+            player.loadout = other.loadout = None
+            if other.peer:
+                other.peer.send("declined")
 
     def dequeue(self, player):
         if self.waiting_players.pop(player.id, None) is not None:
@@ -430,6 +516,16 @@ class Game:
         match = player.match
         if match is None:
             return False
+        if len(raw) != ASSET_SIZE + 32 and raw.startswith(b"WIN"):
+            if match.bout is not None or player.victory_sent:
+                return True
+            player.victory_sent = True
+            data = raw[35:]
+            if (len(data) == VICTORY_SIZE and 0 < int.from_bytes(data[:2], "little") <= 5000
+                    and hashlib.sha256(data).digest() == raw[3:35] and valid_rotations(data[2:])):
+                for p in match.players:
+                    p.peer.enqueue(bytes([player.side]) + raw[3:])
+            return True
         if match.bout is not None or len(raw) != ASSET_SIZE + 32:
             return False
         side = match.players.index(player)
@@ -448,6 +544,7 @@ class Game:
         if player.peer is not peer:
             return
         self.dequeue(player)
+        self.end_pair(player)
         player.peer = None
         if player.match is not None:
             match = player.match
@@ -483,6 +580,7 @@ class Game:
         else:
             remaining = RECONNECT_SECONDS - max(now - p.lost_at for p in match.players if p.peer is None)
             peer.send("paused", seconds=max(0, round(remaining)))
+        match.send_deal(peer)
         peer.offer_snapshot(match.snapshot())
         return True
 
@@ -498,7 +596,11 @@ class Game:
         terminal = match.snapshot() if match.bout is not None else None
         for side, player in enumerate(match.players):
             self.tokens.pop(player.token, None)
-            player.match = player.loadout = player.missing = None
+            player.match = player.missing = None
+            if reason == "fight":
+                player.partner = match.players[1 - side]
+            else:
+                player.loadout = None
             player.ready = False
             player.token = ""
             if player.peer is not None:
@@ -530,7 +632,12 @@ class Game:
             snapshot_tick = match.break_ticks or match.bout.clock
             if winner is not None:
                 self.finish(match, winner, "fight")
-            elif snapshot_tick % 2 == 0:
+            elif match.bout.contact_frame:
+                frame = match.snapshot()
+                for player in match.players:
+                    player.peer.snapshot = None
+                    player.peer.enqueue(frame)
+            elif (match.bout.freeze + match.bout.slow or snapshot_tick) % 2 == 0:
                 frame = match.snapshot()
                 for player in match.players:
                     player.peer.offer_snapshot(frame)
@@ -588,7 +695,7 @@ async def main():
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with serve(game.handler, "127.0.0.1", args.port, origins=[None],
                      process_request=game.handshake, compression=None, server_header=None,
-                     open_timeout=3, close_timeout=1, max_size=ASSET_SIZE + 32, max_queue=4,
+                     open_timeout=3, close_timeout=1, max_size=VICTORY_SIZE + 35, max_queue=4,
                      write_limit=32768, ping_interval=None, backlog=64):
         logging.info("FunFight listening on loopback port %s", args.port)
         simulation = asyncio.create_task(game.run())

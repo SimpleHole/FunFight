@@ -81,6 +81,8 @@ func authenticate(login: String, password: String, create: bool) -> bool:
 	profile = stored
 	profile["keys"] = Controls.validate(profile.get("keys"))
 	profile["slots"] = _validated_slots()
+	if not profile.has("victory"):
+		profile.victory = {}
 	Controls.apply(profile.keys)
 	recover_imports()
 	error = ""
@@ -245,6 +247,27 @@ func save_shared(move: Dictionary, data: PackedByteArray) -> bool:
 		return true
 	DirAccess.remove_absolute(path)
 	return false
+
+func set_victory(path := "", title := "", seconds := 0.0) -> bool:
+	var next := profile.duplicate(true)
+	var old: Dictionary = profile.get("victory", {})
+	next.victory = {}
+	if not path.is_empty():
+		if seconds <= 0 or not is_finite(seconds):
+			error = "Некорректная длительность победы."
+			return false
+		next.victory = {"id": "victory_" + Crypto.new().generate_random_bytes(16).hex_encode(),
+			"kind": "victory", "name": title, "seconds": minf(5.0, seconds), "end": minf(5.0, seconds)}
+		if DirAccess.copy_absolute(path, motion_path(next.victory)) != OK:
+			error = "Не удалось сохранить победу."
+			return false
+	if not save(next):
+		if not next.victory.is_empty():
+			DirAccess.remove_absolute(motion_path(next.victory))
+		return false
+	if str(old.get("id", "")).begins_with("victory_") and str(old.id).is_valid_filename():
+		DirAccess.remove_absolute(motion_path(old))
+	return true
 
 func save_import(source: String, move_name: String, kind: String, animation: String) -> String:
 	if account.is_empty() or source.is_empty() or kind not in ["attack", "block"]:

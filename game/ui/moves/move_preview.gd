@@ -55,6 +55,9 @@ func play(move: Dictionary, take: Take) -> void:
 	_take = take
 	_slot = int(move.get("standard", 0 if move.kind == "attack" else 2))
 	duration = Rules.duration(move.kind)
+	if move.kind == "victory":
+		duration = minf(take.length(), 5.0) if take != null else 2.4
+		_slot = 0 if take != null else -1
 	elapsed = 0.0
 	_entry_left = .12 if _return_left > 0 else 0.0
 	_return_left = 0.0

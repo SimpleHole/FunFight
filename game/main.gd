@@ -246,7 +246,7 @@ func _show_menu() -> void:
 	_screen.add_child(home)
 	home.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func _show_online(search: bool, invite_id := "", join_code := "") -> void:
+func _show_online(search: bool, invite_id := "", join_code := "", mode := 2, share := false) -> void:
 	_base("online", "home")
 	var online := Online.new()
 	online.arena = arena
@@ -255,6 +255,8 @@ func _show_online(search: bool, invite_id := "", join_code := "") -> void:
 	online.resolve_take = _resolve_take
 	online.search_on_open = search
 	online.invite_on_open = invite_id
+	online.initial_mode = mode
+	online.share_on_open = share
 	online.join_on_open = join_code
 	online.menu_requested.connect(_show_menu, CONNECT_DEFERRED)
 	online.bout_started.connect(_top_bar.hide)
@@ -267,8 +269,8 @@ func _show_friends() -> void:
 	_base("friends", "home")
 	var page := FriendsPage.new()
 	page.social = _friends
-	page.invite_requested.connect(func(id: String): _show_online(false, id), CONNECT_DEFERRED)
-	page.join_requested.connect(func(code: String): _show_online(false, "", code), CONNECT_DEFERRED)
+	page.invite_requested.connect(func(id: String, mode: int, share: bool): _show_online(false, id, "", mode, share), CONNECT_DEFERRED)
+	page.join_requested.connect(func(code: String, mode: int, share: bool): _show_online(false, "", code, mode, share), CONNECT_DEFERRED)
 	_screen.add_child(page)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -357,6 +359,18 @@ func _show_profile() -> void:
 	stats.add_child(_profile_stat("Приёмы", profiles.profile.moves.size(), UiStyle.INK))
 	stats.add_child(_profile_stat("Тренировки", int(profiles.profile.trainings), UiStyle.INK))
 	col.add_child(stats)
+	var victory: Dictionary = profiles.profile.get("victory", {})
+	var title := str(victory.get("name", "Стандартная"))
+	if not victory.is_empty() and not FileAccess.file_exists(profiles.motion_path(victory)):
+		title = "Стандартная"
+	var slot := UiStyle.button("Победа · " + title, func():
+		_show_studio(true)
+		var studio := _screen.get_child(-1) as Studio
+		studio._show_victory()
+	)
+	slot.clip_text = true
+	slot.tooltip_text = "Посмотреть или заменить победную анимацию"
+	col.add_child(slot)
 	cards.add_child(_rating_card())
 
 func _rating_card() -> PanelContainer:

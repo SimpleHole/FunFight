@@ -20,6 +20,7 @@ class Chain:
 	var angle: float
 	var idle: float
 	var panel_side: float
+	var fabric: bool
 	var colliders := PackedInt32Array()
 
 class Collider:
@@ -68,14 +69,27 @@ func configure(rig: Skeleton3D, chain_settings: Array, collider_settings: Array)
 		chain.angle = deg_to_rad(setting[7])
 		chain.idle = setting[8]
 		chain.colliders = PackedInt32Array(setting[9])
+		chain.fabric = setting[0].begins_with("Spring_Cloth") or setting[0].begins_with("Spring_Scarf")
 		chain.panel_side = float(setting[10]) if setting.size() > 10 else 0.0
 		_chains.append(chain)
+
+func impulse(force: float) -> void:
+	for chain in _chains:
+		if not chain.fabric or _reset:
+			continue
+		for i in chain.tips.size():
+			chain.previous_tips[i] += _front * (.012 * force * (i + 1) / chain.tips.size())
 
 func reset() -> void:
 	_reset = true
 
 func advance(delta: float) -> void:
 	var frame := _rig.global_transform
+	# Integrate in rig units so scaled costumes keep their collision radii and bend limits.
+	var unit := frame.basis.x.length()
+	if not is_equal_approx(unit, 1.0) and unit > .00001:
+		frame.basis = frame.basis.orthonormalized()
+		frame.origin /= unit
 	_front = frame.basis.z.normalized()
 	var reset_now := _reset or delta > STEP * MAX_STEPS \
 		or frame.origin.distance_squared_to(_previous_root) > TELEPORT_DISTANCE * TELEPORT_DISTANCE

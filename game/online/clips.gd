@@ -4,6 +4,8 @@ const Take = preload("res://game/motion/take.gd")
 const CACHE := "user://online_clips_v1"
 const BONES := 77
 const FRAMES := 31
+const DANCE_FRAMES := 151
+const DANCE_BYTES := DANCE_FRAMES * BONES * 8 + 2
 const BYTES := BONES * FRAMES * 8
 const CACHE_LIMIT := 64
 const SCALE := 32767.0
@@ -34,18 +36,18 @@ static func is_digest(id: String) -> bool:
 			return false
 	return true
 
-static func encode(take: Take, move: Dictionary, bones: PackedStringArray) -> PackedByteArray:
+static func encode(take: Take, move: Dictionary, bones: PackedStringArray, frames := FRAMES) -> PackedByteArray:
 	var data := PackedByteArray()
 	if take == null or bones.size() != BONES:
 		return data
 	for bone in bones:
 		if not take.rotations.has(bone):
 			return data
-	data.resize(BYTES)
+	data.resize(frames * BONES * 8)
 	var offset := 0
 	for bone in bones:
-		for frame in FRAMES:
-			var fraction := float(frame) / (FRAMES - 1)
+		for frame in frames:
+			var fraction := float(frame) / (frames - 1)
 			var rotation := take.sample(bone, take.source_time(move, fraction)).normalized()
 			if not rotation.is_finite() or not is_equal_approx(rotation.length_squared(), 1.0):
 				return PackedByteArray()
@@ -54,8 +56,20 @@ static func encode(take: Take, move: Dictionary, bones: PackedStringArray) -> Pa
 				offset += 2
 	return data
 
-static func decode(data: PackedByteArray, bones: PackedStringArray) -> Take:
-	if data.size() != BYTES or bones.size() != BONES:
+static func victory_packet(take: Take, move: Dictionary, bones: PackedStringArray) -> PackedByteArray:
+	var data := encode(take, move, bones, DANCE_FRAMES)
+	if data.is_empty():
+		return data
+	var body := PackedByteArray([0, 0])
+	body.encode_u16(0, clampi(roundi(take.length() * 1000), 1, 5000))
+	body.append_array(data)
+	var packet := "WIN".to_ascii_buffer()
+	packet.append_array(digest(body).hex_decode())
+	packet.append_array(body)
+	return packet
+
+static func decode(data: PackedByteArray, bones: PackedStringArray, frames := FRAMES) -> Take:
+	if data.size() != frames * BONES * 8 or bones.size() != BONES:
 		return null
 	var take := Take.new()
 	take.clip = Animation.new()
@@ -65,12 +79,12 @@ static func decode(data: PackedByteArray, bones: PackedStringArray) -> Take:
 		var track := take.clip.add_track(Animation.TYPE_ROTATION_3D)
 		take.clip.track_set_path(track, NodePath("Skeleton3D:" + bone))
 		take.rotations[bone] = track
-		for frame in FRAMES:
+		for frame in frames:
 			var rotation := Quaternion(data.decode_s16(offset) / SCALE, data.decode_s16(offset + 2) / SCALE,
 				data.decode_s16(offset + 4) / SCALE, data.decode_s16(offset + 6) / SCALE)
 			if absf(rotation.length_squared() - 1.0) > .0005:
 				return null
-			take.clip.rotation_track_insert_key(track, float(frame) / (FRAMES - 1), rotation.normalized())
+			take.clip.rotation_track_insert_key(track, float(frame) / (frames - 1), rotation.normalized())
 			offset += 8
 	return take
 

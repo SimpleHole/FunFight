@@ -78,9 +78,9 @@ class Friends:
                 else:
                     incoming.append({"id": other, "name": name, "unread": bool(unread)})
             invites = []
-            for sender, code in self.invites.get(player, {}).items():
+            for sender, (code, mode) in self.invites.get(player, {}).items():
                 name = self.db.execute("SELECT name FROM players WHERE id=?", (sender,)).fetchone()[0]
-                invites.append({"id": sender, "name": name, "code": code})
+                invites.append({"id": sender, "name": name, "code": code, "mode": mode})
             data = json.dumps({
                 "t": "friends", "id": player, "friends": friends,
                 "incoming": incoming, "outgoing": outgoing, "invites": invites,
@@ -150,13 +150,13 @@ class Friends:
             return "friend_required"
         return None if self.sessions.get(recipient) else "friend_offline"
 
-    def invite(self, sender, recipient, code):
-        self.invites.setdefault(recipient, {})[sender] = code
+    def invite(self, sender, recipient, code, mode="classic"):
+        self.invites.setdefault(recipient, {})[sender] = (code, mode)
         self.publish(recipient)
 
     def cancel_invite(self, sender, recipient, code):
         invites = self.invites.get(recipient)
-        if invites and invites.get(sender) == code:
+        if invites and invites.get(sender, (None,))[0] == code:
             del invites[sender]
             if not invites:
                 del self.invites[recipient]

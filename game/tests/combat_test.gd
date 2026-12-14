@@ -56,6 +56,7 @@ func _initialize() -> void:
 		attacker.tick(.8, 0)
 		defender.tick(.8, 0)
 	check(defender.state == Combat.State.DEFEATED and not defender.begin_action(0), "four hits cause defeat")
+	check_arsenal()
 	print("Combat checks: ", "PASS" if failures == 0 else "FAIL")
 	quit(failures)
 
@@ -66,3 +67,35 @@ func check(condition: bool, description: String) -> void:
 	if not condition:
 		failures += 1
 		push_error(description)
+
+func check_arsenal() -> void:
+	for spec in [[0,8,.35,40], [1,14,.55,65], [4,24,.95,100], [5,10,.5,40], [6,18,1.1,100], [7,30,1.3,100]]:
+		var a := Combat.new()
+		var b := Combat.new()
+		check(a.begin_command(spec[0]) and is_equal_approx(a.duration, spec[2]), "duration %d" % spec[0])
+		a.tick(a.duration * .4, 0)
+		check(contact(a,b) == Combat.Contact.DAMAGED and b.health == 100-spec[1] and a.stop_ms == spec[3], "damage and stop %d" % spec[0])
+		check(contact(a,b) == Combat.Contact.INACTIVE, "single contact")
+	for spec in [[5,2,Combat.Contact.DAMAGED], [4,3,Combat.Contact.DAMAGED],
+			[5,3,Combat.Contact.BLOCKED], [6,2,Combat.Contact.BROKEN],
+			[1,8,Combat.Contact.PARRIED], [0,9,Combat.Contact.EVADED]]:
+		var a := Combat.new()
+		var b := Combat.new()
+		a.begin_command(spec[0])
+		a.tick(a.duration * .4, 0)
+		b.begin_command(spec[1])
+		b.tick(.08, 0)
+		check(contact(a,b) == spec[2], "counter %d vs %d" % [spec[0], spec[1]])
+		if spec[2] == Combat.Contact.BROKEN:
+			check(b.stunned and b.guard == 0 and not b.begin_command(1), "guard break stun")
+		if spec[2] == Combat.Contact.PARRIED:
+			check(a.stunned and a.stop_ms == 120, "parry timing")
+	var special := Combat.new()
+	special.energy = 49
+	check(not special.begin_command(7), "insufficient energy")
+	special.energy = 50
+	check(special.begin_command(7) and special.energy == 0, "special cost")
+	var target := Combat.new()
+	target.health = 30
+	special.tick(.5, 0)
+	check(contact(special,target) == Combat.Contact.DAMAGED and special.stop_ms == 180, "KO hitstop")

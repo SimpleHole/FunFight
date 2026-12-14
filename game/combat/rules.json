@@ -1,4 +1,22 @@
 {
+  "techniques": [
+    {"slot":0, "ms":350,  "damage":8,  "guard":12,  "stop":40},
+    {"slot":1, "ms":550,  "damage":14, "guard":22,  "stop":65},
+    {"slot":2, "ms":800},
+    {"slot":3, "ms":800},
+    {"slot":0, "ms":950,  "damage":24, "guard":40,  "stop":100},
+    {"slot":1, "ms":500,  "damage":10, "guard":16,  "stop":40},
+    {"slot":0, "ms":1100, "damage":18, "guard":100, "stop":100},
+    {"slot":1, "ms":1300, "damage":30, "guard":55,  "stop":100, "cost":50},
+    {"slot":2, "ms":450},
+    {"slot":-1, "ms":350},
+    {"slot":-1, "ms":250}
+  ],
+  "parry_ms": 100,
+  "stun_ms": 850,
+  "counter_ms": 550,
+  "guard_regen": 18,
+  "energy_regen": 6,
   "attack_ms": 800,
   "block_ms": 800,
   "attack_windows": [[0.30, 0.62], [0.32, 0.68]],

@@ -45,10 +45,11 @@ func run() -> void:
 		print(own._status.text)
 		return
 
+	game._move_source.stop()
 	game.profiles = reader
 	game._show_studio(false, true)
 	var foreign := game._screen.get_child(-1) as Library
-	if not await _until(func(): return foreign._page_data.has(id), "receive real clip from author's Godot"):
+	if not await _until(func(): return foreign._page_data.has(id), "receive stored clip with author offline"):
 		print(foreign._status.text)
 		return
 	var card: Library.Card = foreign._cards[id]

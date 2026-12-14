@@ -9,6 +9,7 @@ const Stage = preload("res://game/ui/heroes/hero_stage.gdshader")
 const VIEW := Vector2(Preview.PREVIEW_SIZE)
 
 var hero_name: String
+var select_whole_card := false
 var stage_color: Color
 var thumbnail: Texture2D
 var silhouette: BitMap
@@ -87,10 +88,13 @@ func _hits_model(at: Vector2) -> bool:
 		return false
 	return silhouette.get_bitv(Vector2i(local / VIEW * Vector2(silhouette.get_size())))
 
+func _can_select_at(at: Vector2) -> bool:
+	return Rect2(Vector2.ZERO, size).has_point(at) if select_whole_card else _hits_model(at)
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		mouse_default_cursor_shape = CURSOR_DRAG if _dragged and _down and preview else \
-			(CURSOR_POINTING_HAND if _hits_model(event.position) else CURSOR_ARROW)
+			(CURSOR_POINTING_HAND if _can_select_at(event.position) else CURSOR_ARROW)
 		if not _down:
 			return
 		var was_dragging := _dragged
@@ -103,12 +107,12 @@ func _gui_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				_origin = event.position
-				_down = _hits_model(event.position) or (_selected and Rect2(Vector2.ZERO, VIEW).has_point(event.position))
+				_down = _can_select_at(event.position) or (_selected and Rect2(Vector2.ZERO, VIEW).has_point(event.position))
 				_dragged = false
 			else:
 				if preview:
 					preview.drag(false)
-				if _down and not _dragged and not _selected and _hits_model(event.position):
+				if _down and not _dragged and not _selected and _can_select_at(event.position):
 					chosen.emit()
 				_down = false
 		elif preview and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:

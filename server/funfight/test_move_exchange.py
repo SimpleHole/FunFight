@@ -119,9 +119,28 @@ class ExchangeTest(unittest.IsolatedAsyncioTestCase):
         try:
             saved_page = reopened.page(reopened.author_id(READER), {"kind": ""})
             self.assertEqual([item["id"] for item in saved_page["moves"]], [item["id"] for item in first["moves"]])
-            self.assertTrue(all(not item["online"] for item in saved_page["moves"]))
+            self.assertTrue(all(item["online"] for item in saved_page["moves"]))
         finally:
             reopened.db.close()
+
+    async def test_legacy_clip_migrates_on_reconnect(self):
+        move = self.metadata(1)
+        originals = {move["id"]: clip(1)}
+        host = await self.host(AUTHOR, originals)
+        self.assertEqual(await self.command(AUTHOR, "publish", **move), {"published": True})
+        await host.close()
+        with self.exchange.db:
+            self.exchange.db.execute("DELETE FROM clips")
+        async with asyncio.timeout(2):
+            while self.exchange.relay.sources:
+                await asyncio.sleep(.01)
+            host = await self.host(AUTHOR, originals)
+            while not self.exchange.draw("attack"):
+                await asyncio.sleep(.01)
+        await host.close()
+        self.assertEqual(self.exchange.draw("attack"), {move["checksum"]: clip(1)})
+        await self.command(AUTHOR, "close", id=move["id"])
+        self.assertEqual(self.exchange.draw("attack"), {})
 
     async def test_close_during_two_downloads_and_reject_duplicate(self):
         move = self.metadata(1)
@@ -135,6 +154,9 @@ class ExchangeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.command(OTHER, "close", id=move["id"]), {"error": "owner"})
         self.assertEqual(await self.command(OTHER, "publish", **dict(move, id="f" * 32)), {"error": "duplicate"})
 
+        # Reproduce a pre-migration publication with metadata only.
+        with self.exchange.db:
+            self.exchange.db.execute("DELETE FROM clips")
         requested.clear()
         gate.clear()
         first = await self.open(OTHER, "asset", **fields)
@@ -172,20 +194,17 @@ class ExchangeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.command(AUTHOR, "publish", **move), {"error": "disk"})
         self.assertEqual(await self.command(AUTHOR, "publish", **move), {"published": True})
 
-        requested.clear()
-        gate.clear()
+        await host.close()
+        self.assertEqual(self.exchange.draw("block"), {move["checksum"]: clip(2)})
         socket = await self.open(READER, "asset", id=move["id"], checksum=move["checksum"])
         try:
-            await requested.wait()
-            await host.close()
-            gate.set()
-            self.assertEqual(await self.receive_clip(socket), (b"", {"error": "offline"}))
+            self.assertEqual(await self.receive_clip(socket), (clip(2), {"done": True}))
         finally:
             gate.set()
             await socket.close()
         self.assertFalse(self.exchange.relay.active)
         self.assertEqual(self.exchange.relay.queued, 0)
-        self.assertFalse((await self.page())["moves"][0]["online"])
+        self.assertTrue((await self.page())["moves"][0]["online"])
 
         bad = bytes(CLIP_SIZE)
         invalid = self.metadata(5, data=bad)
@@ -202,6 +221,8 @@ class ExchangeTest(unittest.IsolatedAsyncioTestCase):
         requested = asyncio.Event()
         await self.host(AUTHOR, {move["id"]: clip(3)}, pause=gate, requested=requested)
         self.assertEqual(await self.command(AUTHOR, "publish", **move), {"published": True})
+        with self.exchange.db:
+            self.exchange.db.execute("DELETE FROM clips")
         gate.clear()
         requested.clear()
         viewer = await self.open(READER, "asset", **asset)

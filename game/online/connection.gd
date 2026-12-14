@@ -18,8 +18,8 @@ static func server_address() -> String:
 func open(endpoint := "") -> void:
 	stop()
 	_wire = WebSocketPeer.new()
-	_wire.inbound_buffer_size = 65536
-	_wire.outbound_buffer_size = 65536
+	_wire.inbound_buffer_size = 524288
+	_wire.outbound_buffer_size = 524288
 	_wire.max_queued_packets = 64
 	_last_message = Time.get_ticks_msec()
 	_next_ping = _last_message

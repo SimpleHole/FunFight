@@ -88,19 +88,21 @@ class MoveRelay:
         self.operations = asyncio.Semaphore(2)
         self.active = {}
 
-    async def host(self, author, socket):
+    async def host(self, author, socket, backfill):
         if author in self.sources or len(self.sources) >= 32:
             raise RelayError("busy")
         source = Source(socket)
         self.sources[author] = source
         heartbeat = asyncio.create_task(source.heartbeat())
+        migration = asyncio.create_task(backfill(author))
         try:
             await socket.send('{"hosting":true}')
             await source.receive()
         finally:
             del self.sources[author]
             heartbeat.cancel()
-            await asyncio.gather(heartbeat, return_exceptions=True)
+            migration.cancel()
+            await asyncio.gather(heartbeat, migration, return_exceptions=True)
 
     @contextmanager
     def reserve(self, author, move_id):
@@ -127,6 +129,7 @@ class MoveRelay:
         try:
             async with asyncio.timeout(12), source.lock, self.operations:
                 checksum = hashlib.sha256()
+                data = bytearray()
                 for offset in range(0, CLIP_SIZE, CHUNK_SIZE):
                     chunk = await source.block(move_id, digest, offset)
                     if len(chunk) != min(CHUNK_SIZE, CLIP_SIZE - offset):
@@ -134,16 +137,18 @@ class MoveRelay:
                     if deliver is None and not valid_rotations(chunk):
                         raise RelayError("asset")
                     checksum.update(chunk)
+                    data.extend(chunk)
                     if deliver is not None:
                         await asyncio.wait_for(deliver(chunk), 2)
                 if checksum.hexdigest() != digest:
                     raise RelayError("asset")
+                return bytes(data)
         except TimeoutError:
             raise RelayError("busy") from None
 
     async def validate(self, author, move_id, digest):
         with self.reserve(author, move_id) as source:
-            await self._stream(source, move_id, digest)
+            return await self._stream(source, move_id, digest)
 
     async def drain(self, move_id):
         transfers = tuple(self.active.get(move_id, ()))

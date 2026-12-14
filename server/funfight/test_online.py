@@ -93,6 +93,124 @@ class CombatTest(unittest.TestCase):
                         self.assertEqual(match.wins[winner], 2)
                         self.assertEqual(match.break_ticks, 0)
 
+    def test_buffer_misses_and_trade(self):
+        bout = Bout(RULES)
+        bout.clock = 0
+        a, b = bout.fighters
+        a.request = 0
+        for _ in range(40):
+            bout.tick()
+        self.assertEqual(a.misses, 1)
+        a.request = 1
+        bout.tick()
+        self.assertEqual(a.request, -1)
+        a.request = 2
+        for _ in range(8):
+            bout.tick()
+        self.assertEqual((a.slot, a.request), (2, -1))
+        for _ in range(48):
+            bout.tick()
+        self.assertEqual(a.slot, -1)
+        a.x, b.x = -.4, .4
+        a.request = b.request = 0
+        for _ in range(48):
+            bout.tick()
+        self.assertEqual((a.health, b.health, a.misses, b.misses), (75, 75, 1, 0))
+
+    def test_trial_parry_and_heavy(self):
+        bout = Bout(RULES, trial=True)
+        bout.clock = 0
+        a, b = bout.fighters
+        a.x, b.x = -.4, .4
+        a.request = 0
+        for _ in range(6):
+            bout.tick()
+        b.request = 3
+        for _ in range(18):
+            bout.tick()
+        self.assertTrue(b.blocked)
+        self.assertEqual(a.slot, -1)
+        for _ in range(30):
+            bout.tick()
+        a.request = 1
+        for _ in range(30):
+            bout.tick()
+        self.assertEqual(b.health, 65)
+        self.assertGreater(a.duration, 48)
+
+    def test_arsenal_damage_and_hitstop(self):
+        for cmd, amount, ticks, delay in [(0,8,21,40), (1,14,33,65), (4,24,57,100),
+                                          (5,10,30,40), (6,18,66,100), (7,30,78,100)]:
+            with self.subTest(cmd=cmd):
+                bout = Bout(RULES, advanced=True)
+                bout.clock = 0
+                a,b = bout.fighters
+                a.x,b.x = -.45,.45
+                a.request = cmd
+                for _ in range(ticks):
+                    bout.tick()
+                    if bout.contact_frame:
+                        break
+                self.assertEqual((a.duration,b.health,b.stop_ms), (ticks,100-amount,delay))
+                now = (bout.clock, a.elapsed, b.elapsed)
+                for _ in range(round(delay*.06)):
+                    bout.tick()
+                    self.assertEqual((bout.clock, a.elapsed, b.elapsed), now)
+                bout.tick()
+                self.assertEqual(bout.clock,now[0]+1)
+
+    def test_guards_counters_and_evade(self):
+        for cmd, defense, result in [(0,2,"block"), (5,2,"hit"), (5,3,"block"),
+                                     (4,3,"hit"), (6,2,"break"), (0,8,"parry"), (0,9,"")]:
+            with self.subTest(cmd=cmd, defense=defense):
+                bout = Bout(RULES, advanced=True)
+                bout.clock = 0
+                a,b = bout.fighters
+                a.x,b.x = -.36,.36
+                a.request = cmd
+                for _ in range(4):
+                    bout.tick()
+                b.request = defense
+                for _ in range(22):
+                    bout.tick()
+                    if bout.contact_frame:
+                        break
+                self.assertEqual(b.impact,result)
+                if result=="break":
+                    self.assertEqual((b.guard,b.stunned,b.health), (0,True,100))
+                if result=="parry":
+                    self.assertTrue(a.stunned)
+                    self.assertEqual(b.stop_ms,120)
+                if defense==9:
+                    self.assertGreater(b.x,.36)
+                    self.assertEqual(b.health,100)
+
+    def test_energy_dash_and_ko(self):
+        bout = Bout(RULES, advanced=True)
+        bout.clock = 0
+        a,b = bout.fighters
+        a.energy = 0
+        a.request = 7
+        bout.tick()
+        self.assertEqual(a.command,-1)
+        a.request = 10
+        for _ in range(15):
+            bout.tick()
+        self.assertGreater(a.x,-.2)
+        a.x,b.x = -.35,.35
+        a.energy = 50
+        a.request = 7
+        b.health = 30
+        bout.tick()
+        self.assertLess(a.energy,1)
+        for _ in range(24):
+            bout.tick()
+        self.assertEqual((b.health,b.stop_ms), (0,180))
+        self.assertFalse(bout.finished())
+        for _ in range(41):
+            bout.tick()
+        self.assertTrue(bout.finished())
+
     def test_asset_layout(self):
         self.assertTrue(valid_asset(CLIP))
         self.assertFalse(valid_asset(bytes(ASSET_SIZE)))
@@ -146,6 +264,64 @@ class OnlineTest(unittest.IsolatedAsyncioTestCase):
     async def ready(self, ws, ids=()):
         await self.send(ws, "want", ids=list(ids))
         await self.send(ws, "ready")
+
+    async def test_random_public_clips_and_optional_victory(self):
+        a, b = await self.client(), await self.client()
+        class Catalog:
+            def draw(self, kind):
+                return {CLIP_ID: CLIP} if kind == "attack" else {}
+        self.game.exchange = Catalog()
+        await self.find(a, "queue", mode="random", moves=["a" * 64, "", "", ""])
+        await self.until(a, "waiting")
+        await self.find(b, "queue", mode="random")
+        for ws in (a, b):
+            pair = await self.until(ws, "paired")
+            self.assertNotIn("a" * 64, pair["players"][0]["moves"])
+        await a.send(b"WIN" + bytes(35))
+        with patch("server.secrets.SystemRandom.sample", side_effect=lambda pool, count: pool[:count]):
+            await self.ready(a)
+            await self.ready(b)
+            for ws in (a, b):
+                deal = await self.until(ws, "deal")
+                self.assertEqual(deal["ids"], [CLIP_ID])
+                self.assertEqual(await self.until(ws, "binary"), bytes.fromhex(CLIP_ID) + CLIP)
+                self.assertIn(CLIP_ID, deal["slots"][0][:2])
+                self.assertNotIn(CLIP_ID, deal["slots"][0][2:])
+        await b.send(b"WIN" + bytes(35))
+        await self.until(b, "state")
+
+    async def test_random_rematch_and_decline(self):
+        a, b = await self.client(), await self.client()
+        await self.find(a, "create", mode="random")
+        await self.find(b, "join", code=(await self.until(a, "waiting"))["code"])
+        for ws in (a, b):
+            self.assertEqual((await self.until(ws, "paired"))["mode"], "random")
+            await self.ready(ws)
+        deal = await self.until(a, "deal")
+        self.assertEqual(deal, await self.until(b, "deal"))
+        for hand in deal["slots"]:
+            self.assertEqual(set(hand[:2]), {"s0", "s1"})
+            self.assertEqual(set(hand[2:]), {"s2", "s3"})
+        match = next(iter(self.game.matches))
+        self.assertLess(match.bout.clock, -280)
+        self.game.finish(match, 0, "fight")
+        for ws in (a, b):
+            await self.until(ws, "result")
+        await self.send(a, "rematch")
+        await self.until(b, "requested")
+        await self.send(b, "rematch")
+        for ws in (a, b):
+            await self.until(ws, "restart")
+            self.assertEqual((await self.until(ws, "deal"))["round"], 1)
+        new = next(iter(self.game.matches))
+        self.assertIsNot(new, match)
+        self.assertEqual(new.wins, [0, 0])
+        self.game.finish(new, 1, "fight")
+        await self.send(b, "rematch")
+        await self.until(a, "requested")
+        await a.close()
+        await self.until(b, "declined")
+        self.assertFalse(self.game.matches or self.game.tokens)
 
     async def test_parallel_private_queue_clips_reconnect_and_release(self):
         a, b, c, d = [await self.client() for _ in range(4)]

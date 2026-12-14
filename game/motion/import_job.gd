@@ -179,6 +179,8 @@ func poll(delta: float) -> void:
 		detector_state = str(state.get("state", detector_state))
 		stage = clampi(int(state.stage), 0, STAGES.size() - 2)
 		status = STAGES[stage]
+		if draft_kind == "victory" and stage in [2, 3, 4, 5]:
+			status = "Распознавание победной анимации"
 		percent = clampi(int(state.percent), percent, 99)
 		frames = int(state.frames)
 		total = int(state.total)
@@ -216,6 +218,11 @@ func store_in_library(profiles: Profiles) -> bool:
 	if move_name.is_empty():
 		move_name = "Импортированный приём"
 	var motion := motion_path()
+	if draft_kind == "victory":
+		if not profiles.set_victory(motion, move_name, take.length()):
+			return false
+		saved_id = profiles.profile.victory.id
+		return true
 	var duration := Rules.duration(draft_kind)
 	var retimed := int(metadata.get("version", 0)) == 2 and not is_equal_approx(take.length(), duration)
 	if retimed:

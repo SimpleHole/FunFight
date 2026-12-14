@@ -8,7 +8,7 @@ const HeroModels = preload("res://game/data/hero_models.gd")
 const Take = preload("res://game/motion/take.gd")
 const Job = preload("res://game/motion/import_job.gd")
 const Preview = preload("res://game/ui/moves/move_preview.gd")
-const VIDEO_TYPES := ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
+const VIDEO_TYPES := ["mp4", "mov", "m4v", "webm", "mkv", "avi", "glb"]
 
 var profiles: Profiles
 var job: Job
@@ -58,7 +58,7 @@ func _ready() -> void:
 	job.updated.connect(_job_updated)
 	job.finished.connect(_job_finished)
 	if job.saved_id.is_empty():
-		_kind.select(1 if job.draft_kind == "block" else 0)
+		_kind.select(["attack", "block", "victory"].find(job.draft_kind))
 		_name.text = job.draft_name
 		_job_updated()
 		if job.take != null:
@@ -72,16 +72,16 @@ func _make_editor(col: VBoxContainer) -> void:
 	var picker := FileDialog.new()
 	picker.theme = UiStyle.theme()
 	picker.use_native_dialog = true
-	picker.title = "Выберите видео"
+	picker.title = "Выберите видео или GLB"
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	picker.filters = ["*.mp4, *.mov, *.m4v, *.webm, *.mkv, *.avi ; Видеозаписи"]
+	picker.filters = ["*.mp4, *.mov, *.m4v, *.webm, *.mkv, *.avi, *.glb ; Видео и анимации"]
 	picker.file_selected.connect(_import_video)
 	add_child(picker)
-	_upload = UiStyle.button("↑    Выбрать видео", func(): picker.popup_centered_ratio(.73), true)
+	_upload = UiStyle.button("↑    Выбрать видео или GLB", func(): picker.popup_centered_ratio(.73), true)
 	_upload.custom_minimum_size.y = 66
 	col.add_child(_upload)
-	var hint := UiStyle.title("Можно перетащить видео прямо в окно", 13, UiStyle.MUTED)
+	var hint := UiStyle.title("Для танца выберите «Победа» до импорта", 13, UiStyle.MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(hint)
 	_filename = UiStyle.notice("", 14)
@@ -97,12 +97,30 @@ func _make_editor(col: VBoxContainer) -> void:
 	_kind.accessibility_name = "Тип приёма"
 	_kind.add_item("Удар")
 	_kind.add_item("Блок")
+	_kind.add_item("Победа · до 5 секунд")
 	_kind.item_selected.connect(func(_index: int):
 		job.draft_kind = _selected_kind()
-		if _preview and job.take:
+		if _preview and job.take and job.saved_id.is_empty():
+			if _selected_kind() == "victory" and job.metadata.get("kind") != "victory" and job.source_name.get_extension().to_lower() != "glb":
+				_show_error("Для полной сценки загрузите видео ещё раз с выбранным типом «Победа».")
+				_submit.disabled = true
+				return
+			_status.hide()
 			_show_take()
 	)
 	col.add_child(_kind)
+	var current: Dictionary = profiles.profile.get("victory", {})
+	var row := UiStyle.row(5)
+	col.add_child(row)
+	var show := UiStyle.button("Победа · " + str(current.get("name", "Стандартная")), _show_victory)
+	show.size_flags_horizontal = SIZE_EXPAND_FILL
+	show.clip_text = true
+	show.tooltip_text = "Посмотреть победную анимацию"
+	row.add_child(show)
+	var reset := UiStyle.button("Сбросить", _reset_victory)
+	reset.disabled = current.is_empty()
+	reset.tooltip_text = "Вернуть стандартную победу"
+	row.add_child(reset)
 	_submit = UiStyle.button("Сохранить", _save, true)
 	_submit.disabled = true
 	col.add_child(_submit)
@@ -121,8 +139,27 @@ func _make_progress(col: VBoxContainer) -> void:
 	_cancel = UiStyle.button("Отменить обработку", job.cancel)
 	content.add_child(_cancel)
 
+func _show_victory() -> void:
+	if job.pid > 0 or (job.take != null and job.saved_id.is_empty()):
+		_show_error("Сначала завершите работу с текущим черновиком.")
+		return
+	var move: Dictionary = profiles.profile.get("victory", {})
+	var dance: Take
+	if not move.is_empty() and FileAccess.file_exists(profiles.motion_path(move)):
+		dance = Take.load_file(profiles.motion_path(move))
+	_present(move if dance != null else {"kind": "victory"}, dance)
+	_submit.disabled = true
+	_kind.select(2)
+	job.draft_kind = "victory"
+
+func _reset_victory() -> void:
+	if profiles.set_victory():
+		library_changed.emit("")
+	else:
+		_show_error(profiles.error)
+
 func _selected_kind() -> String:
-	return "attack" if _kind.selected == 0 else "block"
+	return ["attack", "block", "victory"][_kind.selected]
 
 func _files_dropped(files: PackedStringArray) -> void:
 	if not files.is_empty():
@@ -132,7 +169,7 @@ func _import_video(path: String) -> void:
 	if job.pid > 0:
 		return
 	if path.get_extension().to_lower() not in VIDEO_TYPES:
-		_show_error("Выберите видео MP4, MOV, M4V, WebM, MKV или AVI.")
+		_show_error("Выберите видео MP4, MOV, M4V, WebM, MKV, AVI или GLB.")
 		return
 	if _preview:
 		_preview.clear()
@@ -169,6 +206,13 @@ func _job_finished(ok: bool) -> void:
 	_show_take()
 
 func _show_take() -> void:
+	var move := {"kind": _selected_kind()}
+	if move.kind == "victory":
+		move.end = minf(5.0, job.take.length())
+	_present(move, job.take)
+	_submit.disabled = false
+
+func _present(move: Dictionary, take: Take) -> void:
 	if not _preview:
 		_preview = Preview.new()
 		_preview.interactive = true
@@ -180,7 +224,7 @@ func _show_take() -> void:
 			_preview = null
 			return
 	_view.texture = _preview.get_texture()
-	_preview.play({"kind": _selected_kind()}, job.take)
+	_preview.play(move, take)
 	_playback.text = "Приостановить"
 	_playback.disabled = false
 

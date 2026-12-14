@@ -1,10 +1,13 @@
 extends SubViewport
 
 const Fighter = preload("res://game/world/fighter_visual.gd")
+const Models = preload("res://game/data/hero_models.gd")
 const PREVIEW_SIZE := Vector2i(360, 474)
 const YAW := -.45
+const PREVIEW_CLIP := &"_hero_preview/loop"
 
 var showcase := false
+var play_gallery_animation := false
 var motion_size := Vector2i.ZERO
 var actor := Fighter.new()
 var _pivot := Node3D.new()
@@ -16,7 +19,7 @@ var _idle_delay := 1.7
 var _orbit_speed := 0.0
 var _live := false
 var _dragging := false
-var _idle_player: AnimationPlayer
+var _preview_player: AnimationPlayer
 
 func _ready() -> void:
 	size = Vector2i(560, 620) if showcase else PREVIEW_SIZE
@@ -50,7 +53,13 @@ func _ready() -> void:
 func open_model(id: String, packed: PackedScene) -> bool:
 	if not actor.set_fighter(id, packed):
 		return false
-	if motion_size == Vector2i.ZERO:
+	_preview_player = null
+	var gallery_clip := Models.gallery_animation(id) if play_gallery_animation else ""
+	var has_gallery_clip := not gallery_clip.is_empty() and _prepare_animation(gallery_clip)
+	if has_gallery_clip:
+		actor.skeleton.reset_bone_poses()
+		actor.position.y = 0
+	elif motion_size == Vector2i.ZERO:
 		actor.animate_standing(.35)
 	else:
 		actor.static_stance = true
@@ -67,33 +76,46 @@ func open_model(id: String, packed: PackedScene) -> bool:
 	if not has_bounds:
 		return false
 	var center := bounds.get_center()
-	var target := Vector3(0, center.y + (.12 if showcase else .08), 0)
+	var framing_scale := Models.procedural_pose_scale(id)
+	var target := Vector3(0, center.y + (.12 if showcase else .08) * framing_scale, 0)
+	if id == Models.VETERAN_ID:
+		# The webbed feet extend forward and the combat pose sits lower.
+		target.y = center.y + bounds.size.y * (.005 if motion_size == Vector2i.ZERO else -.055)
 	actor.position.x = -center.x
 	actor.position.z = -center.z
 	# Imported bounds include the outstretched arms, which fold in the idle stance.
 	var span := Vector2(bounds.size.x, bounds.size.z).length()
-	_base_size = maxf(bounds.size.y * (1.08 if showcase else 1.14), span * float(size.y) / size.x * .78)
+	_base_size = maxf(bounds.size.y * (1.08 if showcase and id != Models.VETERAN_ID else 1.14), span * float(size.y) / size.x * .78)
 	_camera.size = _base_size
 	_camera.position = target + Vector3(0, .21, 4.6)
 	_camera.look_at(target)
 	_pivot.rotation.y = YAW
-	if motion_size != Vector2i.ZERO:
-		return true
-	for player in actor.find_children("*", "AnimationPlayer", true, false):
-		for clip: String in player.get_animation_list():
-			if "idle" in clip.to_lower():
-				_idle_player = player
-				var animation: Animation = player.get_animation(clip).duplicate()
-				animation.loop_mode = Animation.LOOP_LINEAR
-				var library := AnimationLibrary.new()
-				library.add_animation(&"idle", animation)
-				player.add_animation_library(&"_hero_preview", library)
-				player.play(&"_hero_preview/idle")
-				player.advance(0)
-				return true
+	if motion_size == Vector2i.ZERO and not has_gallery_clip and _prepare_animation(""):
+		_play_preview_animation()
 	return true
 
+func _prepare_animation(requested_clip: String) -> bool:
+	for player in actor.find_children("*", "AnimationPlayer", true, false):
+		for clip: String in player.get_animation_list():
+			var matches := "idle" in clip.to_lower() if requested_clip.is_empty() else clip.get_file() == requested_clip
+			if not matches:
+				continue
+			_preview_player = player
+			var animation: Animation = player.get_animation(clip).duplicate()
+			animation.loop_mode = Animation.LOOP_LINEAR
+			var library := AnimationLibrary.new()
+			library.add_animation(&"loop", animation)
+			player.add_animation_library(&"_hero_preview", library)
+			return true
+	return false
+
+func _play_preview_animation() -> void:
+	_preview_player.play(PREVIEW_CLIP)
+	_preview_player.advance(0)
+
 func activate() -> void:
+	if _preview_player != null and not _preview_player.is_playing():
+		_play_preview_animation()
 	_live = true
 	render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	set_process(true)
@@ -123,7 +145,7 @@ func _process(delta: float) -> void:
 	var ease_weight := 1.0 - exp(-delta * 15.0)
 	_pivot.rotation.y = lerpf(_pivot.rotation.y, _yaw, ease_weight)
 	_camera.size = lerpf(_camera.size, _base_size * _zoom, ease_weight)
-	if _idle_player == null and motion_size == Vector2i.ZERO:
+	if _preview_player == null and motion_size == Vector2i.ZERO:
 		actor.animate_standing(delta)
 
 func _light(at: Vector3, color: Color, energy: float) -> void:

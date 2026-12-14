@@ -27,6 +27,7 @@ var stage := Stage.new()
 var _shadow_lights: Array[OmniLight3D] = []
 var _time := 0.0
 var _mode := ""
+var spotlight: Node3D
 var _camera_target := Vector3.ZERO
 
 func _ready() -> void:
@@ -78,6 +79,7 @@ func prepare_duel(local_id: String, local_model: PackedScene, rival_id: String, 
 	return rival.set_fighter(rival_id, rival_model)
 
 func start_duel(side: int) -> void:
+	spotlight = null
 	actor.visible = true
 	rival.visible = true
 	actor.reset_springs()
@@ -95,6 +97,8 @@ func set_duel_pose(other: bool, x: float, facing: int) -> void:
 	fighter.rotation.y = facing * PI * .5
 
 func end_duel() -> void:
+	spotlight = null
+	actor.visible = true
 	if is_instance_valid(rival):
 		remove_child(rival)
 		rival.queue_free()
@@ -144,6 +148,13 @@ func present(delta: float) -> void:
 			var gap := absf(_body.position.x - rival.position.x)
 			var aspect := get_viewport().get_visible_rect().size.aspect()
 			size = maxf(3.45, (gap + 2.35) / maxf(1.0, aspect))
+			if spotlight != null:
+				size = 2.65
+				target = Vector3(spotlight.global_position.x + 1.04, 1.07, 0)
+		"training":
+			if rival != null:
+				target.x = (_body.position.x + rival.position.x) * .5
+				size = maxf(3.45, (absf(_body.position.x - rival.position.x) + 2.35) / maxf(1, get_viewport().get_visible_rect().size.aspect()))
 		"menu":
 			target = Vector3(_body.position.x - 1.21, 1.02, .2)
 			offset = Vector3(.46, .32, 9)
@@ -164,6 +175,15 @@ func present(delta: float) -> void:
 			target = Vector3(-.74, 1.07, 0)
 			offset = Vector3(.20, .23, 8)
 			size = 2.67
+	if _mode in ["duel", "training"] and spotlight == null:
+		size -= effects.punch_zoom
+		camera.h_offset = sin(_time * 151) * effects.shake
+		camera.v_offset = cos(_time * 123) * effects.shake * .7
+	else:
+		camera.h_offset = 0
+		camera.v_offset = 0
+	effects.shake = move_toward(effects.shake, 0, delta * .38)
+	effects.punch_zoom = move_toward(effects.punch_zoom, 0, delta * 1.1)
 	var alpha := 1.0 - exp(-delta * 7)
 	_camera_target = _camera_target.lerp(target, alpha)
 	camera.size = lerpf(camera.size, size, alpha)

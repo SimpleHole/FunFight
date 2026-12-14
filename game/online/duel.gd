@@ -11,6 +11,18 @@ const TICK_RATE := 60.0
 const FRAME_TIME := 2.0 / TICK_RATE
 const WINS_TO_MATCH := 2
 
+const Preview = preload("res://game/ui/moves/move_preview.gd")
+const Meters = preload("res://game/combat/meters.gd")
+var advanced := false
+var _meters: Array[Meters] = []
+var _tips: Label
+var mode := "classic"
+var keys: Array = []
+var hero := ""
+var _hand: HBoxContainer
+var _celebration := {}
+var _dance_time := 0.0
+var _misses := [0, 0]
 var arena: Arena
 var side := 0
 var names: Array[String] = []
@@ -47,6 +59,14 @@ func _ready() -> void:
 	UiStyle.shade(self, Vector2.ZERO, Vector2(0, .32), [Color("#111013dc"), Color.TRANSPARENT], [0, 1])
 	_build_health(0)
 	_build_health(1)
+	if advanced:
+		for index in 2:
+			var meters := Meters.new()
+			meters.setup(self, Vector2(49 if index == 0 else 783, 123), index == 1)
+			_meters.append(meters)
+		_tips = UiStyle.title(Controls.hints(keys), 15, UiStyle.INK)
+		_tips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		UiStyle.place(_tips, self, Vector2(80, 652), Vector2(1120, 55))
 	_round_label = _center_line(14, 15)
 	_round_label.text = "РАУНД 1"
 	_clock = _center_line(32, 47)
@@ -101,16 +121,31 @@ func receive(message: Dictionary) -> void:
 	var new_round: bool = _last.is_empty() or message["round"] != _last["round"]
 	_previous = message if new_round or int(message.tick) - int(_last.tick) > 6 else _last
 	if new_round:
+		if mode == "random" and int(message.tick) < 0:
+			_show_hand()
+		_misses = [int(message.f[0][11]), int(message.f[1][11])]
 		_swings = [int(message.f[0][8]), int(message.f[1][8])]
 		_impacts = [int(message.f[0][9]), int(message.f[1][9])]
 		_steps = [0.0, 0.0]
 		_slot = -1
 		_keepalive = 0
 		_round_label.text = "РАУНД %d" % int(message["round"])
+	if _hand != null and int(message.tick) >= 0:
+		_hand.queue_free()
+		_hand = null
+	if mode == "trial" and not advanced and (new_round or (int(_last.tick) < 0 and int(message.tick) >= 0)):
+		_notice.add_theme_font_size_override("font_size", 22 if int(message.tick) < 0 else 33)
 	_last = message
 	_received_at = Time.get_ticks_msec()
 	for i in 2:
 		var f: Array = _last.f[i]
+		if not new_round and not paused and int(f[5]) in [0, 1] and (f[5] != _previous.f[i][5] or f[6] < _previous.f[i][6]):
+			if int(f[6]) < int(f[7]) * .3:
+				arena.effects.windup(arena.actor if i == side else arena.rival)
+		if advanced:
+			_meters[i].update_values(f[13], f[14], f[18])
+			if not new_round and f[12] in [9, 10] and _previous.f[i][12] != f[12]:
+				arena.effects.skid(arena.actor if i == side else arena.rival, f[2] * (-1 if int(f[12]) == 9 else 1))
 		_bars[i].value = f[3]
 		_health[i].text = "%d HP" % int(f[3])
 		var wins := int(_last.wins[i])
@@ -119,6 +154,39 @@ func receive(message: Dictionary) -> void:
 			var style: StyleBox = _marker_filled[0 if i == side else 1] if n < wins else _marker_empty
 			if marker.get_theme_stylebox("panel") != style:
 				marker.add_theme_stylebox_override("panel", style)
+
+func _show_hand() -> void:
+	if _hand != null:
+		_hand.queue_free()
+	_hand = UiStyle.row(12)
+	_hand.alignment = BoxContainer.ALIGNMENT_CENTER
+	UiStyle.place(_hand, self, Vector2(140, 435), Vector2(1000, 214))
+	for index in 4:
+		var panel := UiStyle.glass_panel()
+		_hand.add_child(panel)
+		var col := UiStyle.column(2)
+		panel.add_child(col)
+		var preview := Preview.new()
+		panel.add_child(preview)
+		var id: String = slots[side][index]
+		var move := {"kind": "attack" if index < 2 else "block"}
+		if id.begins_with("s"):
+			move.standard = int(id.substr(1))
+		if preview.open_model(hero, null):
+			preview.play(move, clips[side].get(id))
+			col.add_child(UiStyle.texture(preview.get_texture(), Vector2(168, 145)))
+		var label := UiStyle.title("%s  ·  %s" % [Controls.label(keys[index + 2]), "Удар" if index < 2 else "Блок"], 16, UiStyle.AMBER)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(label)
+
+func celebrate(winner: int, dance: Dictionary) -> void:
+	_celebration = dance
+	arena.actor.technique = -1
+	arena.rival.technique = -1
+	arena.spotlight = arena.actor if winner == side else arena.rival
+	arena.actor.visible = winner == side
+	arena.rival.visible = winner != side
+	arena.spotlight.rotation.y = .2
 
 func result_details() -> String:
 	if _last.is_empty():
@@ -137,8 +205,11 @@ func _decider_text() -> String:
 
 func show_result(title: String, description: String, actions: Control) -> void:
 	finished = true
+	if _hand != null:
+		_hand.queue_free()
+		_hand = null
 	var panel := UiStyle.glass_panel()
-	UiStyle.place(panel, self, Vector2(367, 229), Vector2(546, 225))
+	UiStyle.place(panel, self, Vector2(592, 229), Vector2(635, 225))
 	var content := UiStyle.column(11)
 	content.alignment = BoxContainer.ALIGNMENT_CENTER
 	panel.add_child(content)
@@ -157,11 +228,17 @@ func set_connection(text: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _can_play():
 		return
-	for slot in 4:
-		if slots[side][slot] != "" and event.is_action_pressed(Controls.ACTIONS[slot + 2], false):
-			_slot = slot
-			get_viewport().set_input_as_handled()
-			return
+	var cmd := Controls.command(event, advanced)
+	if cmd < 0 or _slot >= 0:
+		return
+	var base := int(Combat.Rules.DATA.techniques[cmd].slot)
+	if cmd < 8 and slots[side][base] == "":
+		return
+	if cmd == 7 and _last.f[side][14] < 50:
+		_meters[side].announce("Нужно 50 энергии")
+		return
+	_slot = cmd
+	get_viewport().set_input_as_handled()
 
 func _physics_process(_delta: float) -> void:
 	if not _can_play():
@@ -177,13 +254,26 @@ func _physics_process(_delta: float) -> void:
 		_keepalive = now + 180
 
 func _can_play() -> bool:
-	return not finished and not paused and not _last.is_empty() and int(_last.tick) >= 0 and int(_last.round_winner) < 0
+	return not finished and not paused and not _last.is_empty() and int(_last.get("slow", 0)) == 0 and int(_last.tick) >= 0 and int(_last.round_winner) < 0
 
 func _process(delta: float) -> void:
 	if _last.is_empty():
 		return
+	if finished and arena.spotlight != null and _dance_time > 0:
+		var duration := float(_celebration.get("seconds", 2.4))
+		_dance_time = minf(duration, _dance_time + delta)
+		var winner := arena.actor if arena.actor.visible else arena.rival
+		winner.rotation.y = .2
+		winner.animate(delta, 0, 0, 0 if _celebration.has("take") else -1,
+			_dance_time / duration, {"kind": "victory"}, _celebration.get("take"))
+		return
 	var round_over := int(_last.round_winner) >= 0
-	var frozen := paused or finished or round_over
+	var stopped := int(_last.get("freeze", 0)) > 0
+	var first_contact: bool = _impacts[0] != int(_last.f[0][9]) or _impacts[1] != int(_last.f[1][9])
+	var slow := int(_last.get("slow", 0)) > 0
+	var frozen := paused or finished or round_over or stopped or slow
+	if advanced:
+		_tips.visible = not finished and not round_over and not slow
 	var age := (Time.get_ticks_msec() - _received_at) / 1000.0
 	var alpha := 1.0 if frozen else clampf(age / FRAME_TIME, 0.0, 1.0)
 	var tick := int(_last.tick)
@@ -200,6 +290,10 @@ func _process(delta: float) -> void:
 			_notice.text += " · " + decider
 	else:
 		_notice.text = _countdown(tick)
+		if mode == "trial" and not advanced and tick < 0:
+			_notice.text += "  ·  %s быстрый  %s тяжёлый  %s блок  %s парирование" % [
+				Controls.label(keys[2]), Controls.label(keys[3]), Controls.label(keys[4]), Controls.label(keys[5])]
+
 	for i in 2:
 		var frame: Array = _last.f[i]
 		var before: Array = _previous.f[i]
@@ -214,17 +308,31 @@ func _process(delta: float) -> void:
 		var stride := lerpf(before[1], frame[1], alpha) * direction / Arena.WALK_SPEED
 		var style := {}
 		var take = null
-		if slot >= 0:
+		if advanced and int(frame[12]) == 8:
+			style.standard = 2
+		elif slot >= 0:
 			var id: String = slots[i][slot]
 			if id.begins_with("s"):
 				style.standard = int(id.substr(1))
 			else:
 				take = clips[i].get(id)
-		actor.animate(delta, 0.0 if frozen else stride, int(frame[4]), slot, fraction, style, take)
+		actor.technique = int(frame[12]) if advanced else -1
+		if not stopped or first_contact:
+			actor.animate(delta * (.35 if slow else 1.0), 0.0 if frozen else stride, int(frame[4]), slot, fraction, style, take)
+			actor.track_limbs(delta, take != null)
 		if _swings[i] != int(frame[8]) and slot >= 0 and not paused:
-			arena.effects.action(slot, actor.joint("RightHand" if slot == 1 else "LeftHand"))
+			arena.effects.action(int(style.get("standard", slot)), actor, take != null)
 		if _impacts[i] != int(frame[9]) and not paused:
-			arena.effects.action(2 if frame[10] else 0, actor.joint("Chest"))
+			if advanced:
+				var kind := str(frame[15])
+				arena.effects.impact(actor, bool(frame[10]), int(frame[16]), kind, int(frame[17]) == 5)
+				if kind != "hit":
+					_meters[i].announce({"parry":"ПАРИРОВАНИЕ", "block":"БЛОК", "break":"ЗАЩИТА СЛОМАНА"}[kind])
+			else:
+				arena.effects.impact(actor, bool(frame[10]))
+		if _misses[i] != int(frame[11]) and not paused:
+			arena.effects.miss(actor)
+		_misses[i] = int(frame[11])
 		_swings[i] = int(frame[8])
 		_impacts[i] = int(frame[9])
 		if absf(stride) > .35 and not frozen:
@@ -234,6 +342,9 @@ func _process(delta: float) -> void:
 				arena.effects.step(actor.global_position)
 		else:
 			_steps[i] = .06
+
+	if finished:
+		_dance_time = .001
 
 func _countdown(tick: int) -> String:
 	if tick < 0:

@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from gemx_bundle import install_runtime
-from pose_trim import FirstMove, Pose, SETTINGS, State, dot, length
+from pose_trim import FirstMove, Trim, Pose, SETTINGS, State, dot, length
 from soma_clip import write_rotations
 from video_stream import Cancelled, Decoder, PipeProcess, probe, windows_process_times
 
@@ -298,7 +298,7 @@ def convert(video, out, kind, progress, check, debug=False):
     if not rules_path.is_file():
         rules_path = ROOT / "game/combat/rules.json"
     rules = json.loads(rules_path.read_text())
-    seconds = rules[kind + "_ms"] / 1000
+    seconds = 5.0 if kind == "victory" else rules[kind + "_ms"] / 1000
     csv = out / "pose-debug.csv"
     source_time = 0.0
     trim = None
@@ -322,10 +322,13 @@ def convert(video, out, kind, progress, check, debug=False):
                 start_pts = first[0]
                 previous_us = -1
                 pose_index = 0
+                dance_start = dance_end = None
                 with Gemx(Path(directory), names, check) as engine:
                     for pts, width, height, pixels in chain((first,), frames):
                         check()
                         source_time = pts - start_pts
+                        if kind == "victory" and source_time > 5.0:
+                            break
                         timestamp_us = round(source_time * 1_000_000)
                         progress.frames += 1
                         if timestamp_us <= previous_us:
@@ -333,6 +336,14 @@ def convert(video, out, kind, progress, check, debug=False):
                         previous_us = timestamp_us
                         pose, rotations = engine.infer(pose_index, timestamp_us, width, height, pixels)
                         pose_index += 1
+                        if kind == "victory":
+                            if rotations is not None:
+                                if dance_start is None:
+                                    dance_start = source_time
+                                dance_end = source_time
+                                samples.write(ROTATION_RECORD.pack(source_time, *rotations))
+                            progress.update(3, 13 + round(55 * source_time / 5), State.TRACKING_MOVEMENT)
+                            continue
                         trim = detector.feed(source_time, pose)
                         # Drop the waiting prefix on every new neutral frame;
                         # the candidate and its confirmation use temporary disk storage.
@@ -349,6 +360,11 @@ def convert(video, out, kind, progress, check, debug=False):
                         if trim:
                             break
                     parents = engine.parents
+            if kind == "victory":
+                if dance_start is None or dance_end - dance_start < .05:
+                    raise ValueError("Не удалось распознать победную анимацию.")
+                seconds = dance_end - dance_start
+                trim = Trim(dance_start, dance_end, dance_start, 0, dance_start, dance_end)
             if trim is None:
                 raise ValueError(detector.error())
         finally:
@@ -374,7 +390,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("video", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("kind", choices=("attack", "block"))
+    parser.add_argument("kind", choices=("attack", "block", "victory"))
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--owner", type=int)
     parser.add_argument("--runtime", type=Path, default=ROOT / "motion_lab/.runtime/gem-x.cpp")

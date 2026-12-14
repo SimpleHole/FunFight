@@ -6,8 +6,10 @@ const Combat = preload("res://game/combat/combat_state.gd")
 const Controls = preload("res://game/data/controls.gd")
 const Arena = preload("res://game/world/arena.gd")
 const Heroes = preload("res://game/ui/heroes/heroes.gd")
+const HeroModels = preload("res://game/data/hero_models.gd")
 const HeroTile = preload("res://game/ui/heroes/hero_tile.gd")
 const Take = preload("res://game/motion/take.gd")
+const MovePreview = preload("res://game/ui/moves/move_preview.gd")
 
 var failures := 0
 var game
@@ -74,6 +76,13 @@ func run() -> void:
 		await measure_glass()
 	game._show_profile()
 	await shot("profile")
+	check(profiles.profile.victory.is_empty(), "old profile defaults to standard victory")
+	for button: Button in game._screen.find_children("*", "Button", true, false):
+		if button.text == "Победа · Стандартная":
+			button.pressed.emit()
+			break
+	check(game._page == "moves" and game._screen.get_child(-1)._preview.playing, "profile opens the standard victory preview")
+	game.job.draft_kind = "attack"
 	game._show_settings()
 	game._key_buttons[2].pressed.emit()
 	await press(KEY_K)
@@ -137,6 +146,7 @@ func run() -> void:
 		var take: Take = game.job.take
 		check(take != null and take.rotations.size() == 77, "all tracks mapped")
 		if take:
+			exercise_soma_take(take)
 			var still := true
 			for bone in ["RightArm", "LeftArm", "RightLeg", "LeftLeg"]:
 				var origin := take.sample(bone, 0)
@@ -243,11 +253,14 @@ func run() -> void:
 		await create_timer(2.8).timeout
 		check(gallery._live._yaw > before + .04, "selected model rotates after inactivity")
 
+	await exercise_soma_gallery(gallery)
+	var hero_count := HeroModels.discover().size()
 	game._show_menu()
 	game._show_heroes()
 	gallery = game._screen.get_child(-1) as Heroes
 	if DisplayServer.get_name() != "headless":
-		check(gallery._tiles.size() == 2 and gallery._tiles.aster._selected, "cached thumbnails and saved selection are restored on opening")
+		check(gallery._tiles.size() == hero_count and gallery._tiles.aster._selected,
+			"cached thumbnails and saved selection are restored on opening")
 	await click_navigation(game._friends_tab.text)
 	check(game._page == "friends", "Friends opens from the gallery")
 	var eclipse: Skeleton3D = game.arena.actor.skeleton
@@ -258,7 +271,7 @@ func run() -> void:
 		return
 	var training = game._screen.get_child(-1)
 	check(training.find_children("*", "OptionButton", true, false).is_empty(), "training uses the saved hero from the gallery")
-	check(training.find_children("*", "Label", true, false).size() == 4, "training displays only vitals and the pause title")
+	check(training._meters.guard.value == 100 and training._meters.energy.value == 100, "guard and energy meters")
 	var aster: Skeleton3D = game.arena.actor.skeleton
 	var same_rig := aster != eclipse and aster.get_bone_count() == eclipse.get_bone_count()
 	if same_rig:
@@ -321,6 +334,21 @@ func run() -> void:
 	await shot("pause")
 	await press(KEY_ESCAPE)
 	check(not training.paused, "keyboard resume")
+	training._cycle_target()
+	training._cycle_target()
+	var breaker := InputEventKey.new()
+	breaker.pressed = true
+	breaker.ctrl_pressed = true
+	breaker.physical_keycode = KEY_H
+	training._input(breaker)
+	await create_timer(.55).timeout
+	check(training._target.stunned and training._target.guard == 0, "rebound piercing strike breaks training guard")
+	training._cycle_target()
+	training._cycle_target()
+	await create_timer(1.4).timeout
+	check(training.combat.health == 86, "training opponent attacks")
+	training._cycle_target()
+	check(game.arena.rival == null and training.combat.health == 100, "return to solo training")
 	game._show_menu()
 	if benchmark_library:
 		await measure_library(profiles)
@@ -570,6 +598,80 @@ func click_navigation(title: String) -> void:
 			event.pressed = pressed
 			root.push_input(event, true)
 		return
+
+func exercise_soma_gallery(gallery: Heroes) -> void:
+	var deadline := Time.get_ticks_msec() + 8000
+	while not gallery._remaining.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	for id: String in HeroModels.SOMA_HERO_NAMES:
+		var tile: HeroTile = gallery._tiles.get(id)
+		check(tile != null, "gallery discovers " + id)
+		if tile == null:
+			continue
+		check(tile._can_select_at(Vector2(12, 12)), "SOMA card is selectable outside its thin silhouette")
+		tile.chosen.emit()
+		deadline = Time.get_ticks_msec() + 8000
+		while gallery._live_id != id and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(gallery._live_id == id and gallery.profiles.profile.get("hero") == id, "SOMA selection is saved")
+		if gallery._live_id != id:
+			continue
+		var preview := gallery._live
+		var rig: Skeleton3D = preview.actor.skeleton
+		var player: AnimationPlayer = preview._preview_player
+		check(rig.get_bone_count() == 77 and player != null and player.is_playing(),
+			"SOMA-77 is animated in the selected card")
+		if player == null or not player.is_playing():
+			continue
+		check(player.get_animation(player.current_animation).loop_mode == Animation.LOOP_LINEAR,
+			"SOMA clapping repeats")
+		var left := rig.find_bone("LeftHand")
+		var right := rig.find_bone("RightHand")
+		for frame in [22, 35, 48]:
+			player.seek(frame / 30.0, true)
+			var distance := rig.get_bone_global_pose(left).origin.distance_to(rig.get_bone_global_pose(right).origin)
+			check(distance < .04, "SOMA hands meet on each clap")
+		player.seek(29 / 30.0, true)
+		check(rig.get_bone_global_pose(left).origin.distance_to(rig.get_bone_global_pose(right).origin) > .15,
+			"SOMA hands separate between claps")
+	gallery._choose("aster")
+
+func exercise_soma_take(take: Take) -> void:
+	var reference := MovePreview.new()
+	var preview := MovePreview.new()
+	root.add_child(reference)
+	root.add_child(preview)
+	reference.open_model("eclipse", null)
+	var move := {"kind": "attack", "start": 0.0, "end": take.length()}
+	var segments := [
+		["RightArm", "RightForeArm"], ["RightForeArm", "RightHand"],
+		["LeftArm", "LeftForeArm"], ["LeftLeg", "LeftShin"],
+	]
+	for id: String in HeroModels.SOMA_HERO_NAMES:
+		if not preview.open_model(id, null):
+			check(false, "move preview loads " + id)
+			continue
+		preview.play(move, take)
+		reference.play(move, take)
+		var same_directions := true
+		var same_lengths := true
+		for fraction in [.22, .41, .60, .80]:
+			for viewport in [reference, preview]:
+				viewport.elapsed = viewport.duration * fraction
+				viewport._process(.016)
+			for segment in segments:
+				var from: String = segment[0]
+				var to: String = segment[1]
+				var source := reference.actor.joint(to) - reference.actor.joint(from)
+				var target := preview.actor.joint(to) - preview.actor.joint(from)
+				var rig := preview.actor.skeleton
+				var rest_length := rig.get_bone_rest(rig.find_bone(to)).origin.length()
+				same_directions = same_directions and source.normalized().dot(target.normalized()) > .99
+				same_lengths = same_lengths and absf(rest_length - target.length()) < .0001
+		check(same_directions, "imported limb directions transfer to " + id)
+		check(same_lengths, "imported clip preserves limb lengths on " + id)
+	reference.free()
+	preview.free()
 
 func hero_click(point: Vector2, drag_by := Vector2.ZERO) -> void:
 	var motion := InputEventMouseMotion.new()

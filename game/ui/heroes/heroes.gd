@@ -83,6 +83,7 @@ func _build_preview(id: String, packed: PackedScene) -> void:
 		_reject(id)
 		return
 	var preview := Preview.new()
+	preview.play_gallery_animation = true
 	add_child(preview)
 	if not preview.open_model(id, packed):
 		preview.queue_free()
@@ -136,6 +137,7 @@ func _cache_preview(id: String) -> void:
 func _add_tile(id: String, cached: Dictionary) -> void:
 	var tile := Tile.new()
 	tile.hero_name = Models.display_name(id, _paths[id])
+	tile.select_whole_card = not Models.gallery_animation(id).is_empty()
 	tile.stage_color = STAGE_COLORS[_paths.keys().find(id) % STAGE_COLORS.size()]
 	tile.thumbnail = cached.get("texture")
 	tile.silhouette = cached.get("silhouette")
