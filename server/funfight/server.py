@@ -26,6 +26,7 @@ LIMIT = 64
 CONNECTION_LIMIT_PER_IP = 12
 RECONNECT_SECONDS = 12
 WINS_TO_MATCH = 2
+PICK_TICKS = 15 * TICK_RATE
 ROUND_BREAK_TICKS = 2 * TICK_RATE
 ASSET_SIZE = CLIP_SIZE
 VICTORY_SIZE = 151 * 77 * 8 + 2
@@ -111,7 +112,12 @@ class Match:
     def __init__(self, players, now, exchange=None):
         self.exchange = exchange
         self.mode = players[0].mode if players else "classic"
-        self.advanced = self.mode != "classic" and all(p.advanced for p in players)
+        self.advanced = self.mode in ("trial", "random") and all(p.advanced for p in players)
+        self.goal = 3 if self.mode == "evolution" else WINS_TO_MATCH
+        self.offers = []
+        self.picker = -1
+        self.selection_due = False
+        self.pick_ticks = 0
         self.deal = []
         self.public = {}
         self.players = players
@@ -127,6 +133,15 @@ class Match:
 
     def start_round(self, rules):
         self.bout = Bout(rules, self.mode == "trial" and not self.advanced, self.advanced)
+        if self.mode == "evolution":
+            if not self.deal:
+                self.deal = [["s0", "", "s2", ""] for _ in self.players]
+            self.bout.clock = -4 * TICK_RATE
+            held = {key for hand in self.deal for key in hand}
+            self.public = {k: v for k, v in self.public.items() if k in held}
+            for p in self.players:
+                self.send_deal(p.peer)
+            return
         self.deal = [p.loadout["moves"] for p in self.players]
         if self.mode != "random":
             return
@@ -150,15 +165,94 @@ class Match:
             self.send_deal(p.peer)
 
     def send_deal(self, peer):
-        if self.mode == "random":
+        if self.mode in ("random", "evolution"):
             peer.send("deal", slots=self.deal, ids=list(self.public), round=self.round_number)
             for key, data in self.public.items():
                 peer.enqueue(bytes.fromhex(key) + data)
 
+            if self.offers:
+                self.send_options(peer)
+
+    def begin_selection(self):
+        # Only combat slots and public combat clips participate. Keep enough built-in
+        # alternatives for two full, disjoint hands even with an empty catalog.
+        held = {key for hand in self.deal for key in hand}
+        pool, data = {}, {}
+        for offset, kind, styles in ((0, "attack", (0, 1, 4, 5, 6, 7)),
+                                     (2, "block", (2, 3, 8, 9, 10, 11))):
+            try:
+                available = self.exchange.draw(kind) if self.exchange else {}
+            except sqlite3.Error:
+                available = {}
+            data.update(available)
+            ids = set(available) | {f"s{i}" for i in styles}
+            for player in self.players:
+                if player.share:
+                    ids.update(filter(None, player.loadout["moves"][offset:offset + 2]))
+            for key in ids - held:
+                pool.setdefault(key, offset)
+        rng = secrets.SystemRandom()
+        # Both players fill the same category so every offer is playable for
+        # either turn. Only offer replacements once all four slots are full.
+        empty = [off for off in (0, 2) if not self.deal[0][off + 1]]
+        if empty:
+            category = rng.choice(empty)
+            choices = rng.sample([k for k in pool if pool[k] == category], 3)
+        else:
+            choices = [rng.choice([k for k in pool if pool[k] == off]) for off in (0, 2)]
+            choices.append(rng.choice([k for k in pool if k not in choices]))
+            rng.shuffle(choices)
+        self.offers = [{"id": k, "base": pool[k]} for k in choices]
+        self.public.update({k: data[k] for k in choices if k in data})
+        self.picker = 1 - self.round_winner
+        self.pick_ticks = PICK_TICKS
+        for p in self.players:
+            self.send_deal(p.peer)
+
+    def send_options(self, peer):
+        peer.send("options", choices=self.offers, picker=self.picker,
+                  seconds=(self.pick_ticks + TICK_RATE - 1) // TICK_RATE,
+                  round=self.round_number)
+
+    def destinations(self, offer):
+        base = offer["base"]
+        slots = [base, base + 1]
+        return [i for i in slots if not self.deal[self.picker][i]] or slots
+
+    def pick(self, side, number, key, slot):
+        if (side != self.picker or not self.offers or number != self.round_number
+                or type(slot) is not int or not all(p.peer for p in self.players)):
+            return
+        offer = next((item for item in self.offers if item["id"] == key), None)
+        if not offer or slot not in self.destinations(offer):
+            return
+        self.deal[side][slot] = key
+        self.offers.remove(offer)
+        if side == self.round_winner:
+            self.offers.clear()
+            self.picker = -1
+            self.pick_ticks = 0
+            self.break_ticks = 1
+        else:
+            self.picker = self.round_winner
+            self.pick_ticks = PICK_TICKS
+        for p in self.players:
+            self.send_options(p.peer)
+
     def advance(self, rules):
+        if self.offers:
+            self.pick_ticks -= 1
+            if self.pick_ticks <= 0:
+                offer = secrets.choice(self.offers)
+                self.pick(self.picker, self.round_number, offer["id"], self.destinations(offer)[0])
+            return None
         if self.break_ticks:
+            self.bout.contact_frame = False
             self.break_ticks -= 1
-            if self.break_ticks == 0:
+            if self.break_ticks == 0 and self.selection_due:
+                self.selection_due = False
+                self.begin_selection()
+            elif self.break_ticks == 0:
                 self.round_number += 1
                 self.start_round(rules)
                 self.round_winner = -1
@@ -169,8 +263,9 @@ class Match:
             return None
         self.round_winner, self.round_decider = self.bout.outcome()
         self.wins[self.round_winner] += 1
-        if self.wins[self.round_winner] == WINS_TO_MATCH:
+        if self.wins[self.round_winner] == self.goal:
             return self.round_winner
+        self.selection_due = self.mode == "evolution"
         self.break_ticks = ROUND_BREAK_TICKS
         return None
 
@@ -259,7 +354,7 @@ class Game:
         peer = Peer(socket, ip, monotonic())
         self.peers.add(peer)
         writer = asyncio.create_task(peer.write())
-        peer.send("connected", v=self.catalog["protocol"], advanced=True)
+        peer.send("connected", v=self.catalog["protocol"], advanced=True, evolution=True)
         try:
             async for raw in socket:
                 now = monotonic()
@@ -352,15 +447,19 @@ class Game:
             return True
         match = player.match
         if match is None:
-            return kind in ("input", "want", "ready")
+            return kind in ("input", "want", "ready", "pick")
+        if kind == "pick":
+            if match.mode == "evolution" and type(message.get("round")) is int:
+                match.pick(player.side, message["round"], message.get("id"), message.get("slot"))
+            return True
         if kind == "input":
             axis, slot = message.get("axis"), message.get("slot")
             round_number = message.get("round")
             if (type(axis) is not int or axis not in (-1, 0, 1)
                     or type(slot) is not int or not -1 <= slot <= (10 if match.advanced else 3)
-                    or type(round_number) is not int or not 1 <= round_number < 2 * WINS_TO_MATCH):
+                    or type(round_number) is not int or not 1 <= round_number < 2 * match.goal):
                 return False
-            if (match.bout is not None and match.bout.clock >= 0 and not match.break_ticks
+            if (match.bout is not None and match.bout.clock >= 0 and not match.break_ticks and not match.offers
                     and round_number == match.round_number and all(p.peer is not None for p in match.players)):
                 fighter = match.bout.fighters[match.players.index(player)]
                 fighter.axis = axis
@@ -407,8 +506,12 @@ class Game:
         player.advanced = message.get("advanced") is True
         player.share = message.get("share") is True
         player.mode = message.get("mode", "classic")
-        if player.mode not in ("classic", "random", "trial"):
+        if player.mode not in ("classic", "random", "trial", "evolution"):
             return False
+        player.evolution = message.get("evolution") is True
+        if player.mode == "evolution" and not player.evolution:
+            peer.send("error", code="evolution")
+            return True
         player.social_id = ""
         if self.friends is not None and message.get("friend_key"):
             try:
@@ -445,8 +548,11 @@ class Game:
                 code = secrets.token_hex(4).upper()
         if other:
             opponent = self.waiting_players[other[0]]
+            if opponent.mode == "evolution" and not player.evolution:
+                peer.send("error", code="evolution")
+                return True
             self.dequeue(opponent)
-            if opponent.mode == "random":
+            if opponent.mode in ("random", "evolution"):
                 for participant in (opponent, player):
                     if not participant.share:
                         participant.loadout["moves"] = ["s0", "s1", "s2", "s3"]
@@ -629,6 +735,11 @@ class Game:
                 if now - player.last_input > .65:
                     fighter.axis, fighter.request = 0, -1
             winner = match.advance(self.rules)
+            if match.offers:
+                if match.pick_ticks % TICK_RATE == 0 and match.pick_ticks < PICK_TICKS:
+                    for p in match.players:
+                        match.send_options(p.peer)
+                continue
             snapshot_tick = match.break_ticks or match.bout.clock
             if winner is not None:
                 self.finish(match, winner, "fight")

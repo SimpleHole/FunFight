@@ -1,5 +1,7 @@
 extends Control
 
+signal friends_requested
+signal create_requested
 signal play_requested
 signal lobby_requested
 
@@ -16,27 +18,27 @@ func _ready() -> void:
 		[Color("#0b090800"), Color("#070608a8")], [0, 1])
 	_add_hero()
 
-	var actions := UiStyle.column(6)
-	add_child(actions)
-	actions.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT)
-	actions.offset_left = -282
-	actions.offset_right = -26
-	actions.offset_top = -158
-	actions.offset_bottom = -38
-	var feedback := UiStyle.title(notice, 13, UiStyle.MUTED)
-	feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	feedback.custom_minimum_size.y = 19
-	actions.add_child(feedback)
-	var play := UiStyle.button("⚔   ИГРАТЬ", func(): play_requested.emit(), true)
-	play.custom_minimum_size.y = 67
-	play.add_theme_font_size_override("font_size", 26)
-	actions.add_child(play)
+	UiStyle.shade(self, Vector2.ZERO, Vector2(.56, 0),
+		[Color("#0c1019d0"), Color("#0c101900")], [0, 1])
+	var actions := UiStyle.column(12)
+	UiStyle.place(actions, self, Vector2(74, 283), Vector2(355, 258))
+	var friends := UiStyle.button("Играть с друзьями", func(): friends_requested.emit(), true)
+	var create := UiStyle.button("Создать движение", func(): create_requested.emit())
+	for button: Button in [friends, create]:
+		button.custom_minimum_size.y = 68
+		button.add_theme_font_size_override("font_size", 24)
+		actions.add_child(button)
+	var row := UiStyle.row(10)
+	actions.add_child(row)
+	var play := UiStyle.button("⚔   ИГРАТЬ", func(): play_requested.emit())
+	play.tooltip_text = "Быстрый поиск соперника"
+	play.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(play)
 	var lobby := UiStyle.button("Лобби", func(): lobby_requested.emit())
-	lobby.custom_minimum_size.y = 25
-	lobby.flat = true
-	lobby.size_flags_horizontal = SIZE_SHRINK_END
-	lobby.add_theme_font_size_override("font_size", 13)
-	actions.add_child(lobby)
+	lobby.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(lobby)
+	var feedback := UiStyle.notice(notice, 14, UiStyle.MUTED)
+	actions.add_child(feedback)
 
 func _add_hero() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -54,10 +56,10 @@ func _add_hero() -> void:
 	var fighter := UiStyle.texture(preview.get_texture(), Vector2.ZERO)
 	add_child(fighter)
 	fighter.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	fighter.anchor_left = .339
-	fighter.anchor_right = .724
-	fighter.anchor_top = .056
-	fighter.anchor_bottom = .847
+	fighter.anchor_left = .458
+	fighter.anchor_right = .968
+	fighter.anchor_top = .063
+	fighter.anchor_bottom = .989
 
 func _add_contact_shadow() -> void:
 	var gradient := Gradient.new()
@@ -71,7 +73,7 @@ func _add_contact_shadow() -> void:
 	shadow.stretch_mode = TextureRect.STRETCH_SCALE
 	add_child(shadow)
 	shadow.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	shadow.anchor_left = .446
-	shadow.anchor_right = .604
-	shadow.anchor_top = .812
-	shadow.anchor_bottom = .858
+	shadow.anchor_left = .587
+	shadow.anchor_right = .839
+	shadow.anchor_top = .926
+	shadow.anchor_bottom = .986

@@ -13,7 +13,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from combat import COUNTDOWN_TICKS, ROUND_TICKS, Bout
-from server import ASSET_SIZE, ROUND_BREAK_TICKS, Game, Match, valid_asset
+from server import Peer, PICK_TICKS, ASSET_SIZE, ROUND_BREAK_TICKS, Game, Match, valid_asset
 
 ROOT = Path(__file__).resolve().parents[2] / "game"
 RULES = json.loads((ROOT / "combat/rules.json").read_bytes())
@@ -23,6 +23,55 @@ CLIP_ID = hashlib.sha256(CLIP).hexdigest()
 
 
 class CombatTest(unittest.TestCase):
+    def test_evolution(self):
+        peers = [Peer(None, "local", 0) for _ in range(2)]
+        players = [p.player for p in peers]
+        for i, player in enumerate(players):
+            player.mode, player.side, player.share = "evolution", i, True
+            player.loadout = {"moves": ["s0", "", "s2", ""], "victory": "dance"}
+        match = Match(players, 0)
+        match.start_round(RULES)
+        self.assertEqual(match.deal, [["s0", "", "s2", ""]] * 2)
+        for number, winner in enumerate([0, 1, 0, 1, 1], 1):
+            for peer in peers:
+                peer.messages.clear()
+            self.assertEqual(match.round_number, number)
+            match.bout.fighters[1-winner].health = 0
+            result = match.advance(RULES)
+            if number == 5:
+                self.assertEqual((result, match.wins), (1, [2, 3]))
+                break
+            self.assertIsNone(result)
+            for _ in range(ROUND_BREAK_TICKS):
+                match.advance(RULES)
+            self.assertEqual(match.picker, 1-winner)
+            self.assertEqual(len(set(o["id"] for o in match.offers)), 3)
+            self.assertNotIn("dance", [o["id"] for o in match.offers])
+            offer = match.offers[0]
+            slot = offer["base"] + int(number <= 2)
+            if number <= 2:
+                self.assertFalse(match.deal[1-winner][slot])
+                self.assertEqual(match.destinations(offer), [slot])
+            else:
+                self.assertTrue(all(all(hand) for hand in match.deal))
+                self.assertEqual(len(match.destinations(offer)), 2)
+            match.pick(winner, number, offer["id"], slot)
+            match.pick(1-winner, number-1, offer["id"], slot)
+            match.pick(1-winner, number, offer["id"], slot ^ 2)
+            self.assertEqual(len(match.offers), 3)
+            match.pick(1-winner, number, offer["id"], slot)
+            self.assertEqual(match.deal[1-winner][slot], offer["id"])
+            self.assertEqual(len(match.offers), 2)
+            match.pick(winner, number, offer["id"], 1)
+            self.assertEqual(len(match.offers), 2)
+            for _ in range(PICK_TICKS + 1):
+                match.advance(RULES)
+            self.assertFalse(match.offers)
+        replay = Match(players, 10)
+        replay.start_round(RULES)
+        self.assertEqual(replay.deal, [["s0", "", "s2", ""]] * 2)
+        self.assertEqual(replay.wins, [0, 0])
+
     def test_contact_block_collision_and_round_clock(self):
         bout = Bout(RULES)
         left, right = bout.fighters
@@ -264,6 +313,39 @@ class OnlineTest(unittest.IsolatedAsyncioTestCase):
     async def ready(self, ws, ids=()):
         await self.send(ws, "want", ids=list(ids))
         await self.send(ws, "ready")
+
+    async def test_evolution_resume_selection(self):
+        a, b = await self.client(), await self.client()
+        await self.find(a, "create", mode="evolution", evolution=True)
+        code = (await self.until(a, "waiting"))["code"]
+        await self.find(b, "join", code=code, evolution=True)
+        await self.until(a, "paired")
+        token = (await self.until(b, "paired"))["token"]
+        await self.ready(a)
+        await self.ready(b)
+        await self.until(a, "deal")
+        match = next(iter(self.game.matches))
+        match.bout.fighters[1].health = 0
+        await self.until(a, "state", check=lambda m: m["round_winner"] == 0)
+        match.break_ticks = 1
+        choices = (await self.until(b, "options"))["choices"]
+        await b.close()
+        await self.until(a, "paused")
+        remaining = match.pick_ticks
+        await asyncio.sleep(.07)
+        self.assertEqual(match.pick_ticks, remaining)
+        c = await self.client()
+        await self.send(c, "resume", token=token)
+        restored = await self.until(c, "options")
+        self.assertEqual(restored["choices"], choices)
+        self.assertEqual(restored["picker"], 1)
+        await self.send(c, "pick", round=1, id=choices[0]["id"], slot=choices[0]["base"] + 1)
+        second = await self.until(a, "options", check=lambda m: m["picker"] == 0)
+        self.assertEqual(second["choices"], choices[1:])
+        match.pick_ticks = 1
+        hand = await self.until(c, "deal", check=lambda m: m["round"] == 2)
+        self.assertIn(choices[0]["id"], hand["slots"][1])
+        self.assertNotIn(choices[0]["id"], hand["slots"][0])
 
     async def test_random_public_clips_and_optional_victory(self):
         a, b = await self.client(), await self.client()

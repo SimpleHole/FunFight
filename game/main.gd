@@ -123,7 +123,7 @@ func _base(page: String, mode: String) -> void:
 	if page in ["menu", "online", "training", "profile", "settings", "friends"]:
 		weather_scene = Weather.Scene.COURTYARD
 	Weather.add_atmosphere(_screen, weather_scene)
-	if page != "auth":
+	if page not in ["auth", "training"]:
 		_build_navigation()
 
 func _build_navigation() -> void:
@@ -240,6 +240,8 @@ func _show_menu() -> void:
 	var home := Home.new()
 	home.hero_id = str(profiles.profile.get("hero", HeroModels.DEFAULT_ID))
 	home.notice = _notice
+	home.friends_requested.connect(_show_friends)
+	home.create_requested.connect(_show_studio.bind(true))
 	home.play_requested.connect(_show_online.bind(true))
 	home.lobby_requested.connect(_show_online.bind(false))
 	_notice = ""

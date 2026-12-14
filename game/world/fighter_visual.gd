@@ -73,6 +73,8 @@ func set_fighter(id: String, packed: PackedScene = null) -> bool:
 		remove_child(_model_node)
 		_model_node.queue_free()
 	_model_node = model
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		mesh.set_layer_mask_value(2, true)
 	fighter_id = id
 	# Keep IK targets in the authored rig space, scale only the displayed model.
 	if id == Heroes.VETERAN_ID:
@@ -219,6 +221,26 @@ func _standard_pose(state: int, slot: int, fraction: float, move: Dictionary, ta
 			3:
 				left_hand = left_hand.lerp(Vector3(-.18, 1.50, .39), weight)
 				right_hand = right_hand.lerp(Vector3(.17, 1.54, .42), weight)
+			4, 5, 6, 7:
+				var t := smoothstep(.12, .58, fraction)
+				_turn("Chest", Vector3.UP, (.46 if style != 6 else -.52) * weight)
+				match style:
+					4: right_hand = right_hand.lerp(Vector3(-.11, 1.04 + .72 * t, .55), weight)
+					5: right_hand = right_hand.lerp(Vector3(-.08, 1.90 - .72 * t, .59), weight)
+					6:
+						_turn("Spine1", Vector3.RIGHT, .32 * weight)
+						left_hand = left_hand.lerp(Vector3(.14, .96, .68), weight)
+					7:
+						left_hand = left_hand.lerp(Vector3(.14, 1.37, .66), weight)
+						right_hand = right_hand.lerp(Vector3(-.14, 1.37, .66), weight)
+			8, 9, 10, 11:
+				var guards := [
+					[Vector3(.1, 1.78, .29), Vector3(-.12, 1.14, .42)],
+					[Vector3(.36, 1.56, .46), Vector3(-.36, 1.56, .46)],
+					[Vector3(.13, 1.04, .42), Vector3(-.12, 1.06, .42)],
+					[Vector3(-.25, 1.67, .36), Vector3(.25, 1.22, .34)]]
+				left_hand = left_hand.lerp(guards[style - 8][0], weight)
+				right_hand = right_hand.lerp(guards[style - 8][1], weight)
 	if state == Combat.State.HIT_REACTION:
 		_turn("Spine1", Vector3.RIGHT, -.29 * sin(fraction * PI))
 	if state == Combat.State.DEFEATED:
@@ -320,8 +342,19 @@ func animate_standing(delta: float) -> void:
 	for side in ["Left", "Right"]:
 		var sign := 1.0 if side == "Left" else -1.0
 		var wrist := Vector3(.36 * sign + .015 * shift, .92 + .008 * shift * sign, .045 + .012 * shift * sign)
-		if fighter_id == Heroes.VETERAN_ID:
-			wrist = Vector3(.48 * sign + .01 * shift, .66 + .008 * shift * sign, .14)
+		match fighter_id:
+			Heroes.DEFAULT_ID:
+				wrist = Vector3(.19, 1.35 + breath * .01, .34) if sign > 0 else Vector3(-.28, 1.08, .23)
+			"aster":
+				wrist = Vector3(.32, 1.03, .09) if sign > 0 else Vector3(-.16, 1.51 + breath * .01, .28)
+			Heroes.DEMON_ID:
+				wrist = Vector3(.49 * sign, 1.14 + .05 * sign, .33 + breath * .014)
+			Heroes.RED_FIGHTER_ID:
+				wrist = Vector3(.24 * sign, 1.36 + .10 * sign + breath * .01, .38)
+			Heroes.FROG_ID:
+				wrist = Vector3(.39 * sign, 1.21 + .13 * sign, .42)
+			Heroes.VETERAN_ID:
+				wrist = Vector3(.48 * sign + .01 * shift, .66 + .008 * shift * sign, .14)
 		_solve(side + "Arm", side + "ForeArm", side + "Hand", wrist * _pose_scale, Vector3(.54 * sign, .12, -.82))
 		var hand: int = _bones[side + "Hand"]
 		var elbow: int = _bones[side + "ForeArm"]

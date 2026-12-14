@@ -14,15 +14,13 @@ var combat := Combat.new()
 var profiles: Profiles
 var resolve_take: Callable
 var paused := false
-var _health := ProgressBar.new()
-var _number: Label
 var _moves: Array[Dictionary] = []
 var _pause_overlay := Control.new()
 var _take: Take
 var _stride := 0.0
 var _queued := -1
 const Meters = preload("res://game/combat/meters.gd")
-const TARGETS := ["Без соперника", "Манекен", "Верхний блок", "Нижний блок", "Атакует"]
+const TARGETS := ["Добавить манекен", "Манекен", "Верхний блок", "Нижний блок", "Атакует"]
 var _target_mode := 0
 var _target := Combat.new()
 var _switch: Button
@@ -30,6 +28,7 @@ var _meters := Meters.new()
 var _other := Meters.new()
 var _freeze := 0.0
 var _ko := 0.0
+var _finisher := -1
 var _next_strike := .9
 var _step_timer := .04
 
@@ -37,42 +36,18 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiStyle.shade(self, Vector2(0, 0), Vector2(0, .31), [Color("#111013ca"), Color(0, 0, 0, 0)], [0, 1])
 	UiStyle.shade(self, Vector2(0, .76), Vector2(0, 1), [Color(0, 0, 0, 0), Color("#101011cb")], [0, 1])
-	var vitals := UiStyle.glass_panel()
-	add_child(vitals)
-	vitals.anchor_right = .5
-	vitals.offset_left = 32
-	vitals.offset_top = 81
-	vitals.offset_right = 18
-	vitals.offset_bottom = 167
-	var readout := UiStyle.column(5)
-	vitals.add_child(readout)
-	readout.add_child(UiStyle.title("ТРЕНИРОВКА", 12, UiStyle.AMBER))
-	var caption := UiStyle.row(12)
-	readout.add_child(caption)
-	var fighter_name := UiStyle.display_title(profiles.profile.nickname, 25)
-	fighter_name.size_flags_horizontal = SIZE_EXPAND_FILL
-	fighter_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	caption.add_child(fighter_name)
-	_number = UiStyle.title("100 / 100 HP", 13, UiStyle.MUTED)
-	_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	caption.add_child(_number)
-	_health.show_percentage = false
-	_health.mouse_filter = MOUSE_FILTER_IGNORE
-	_health.max_value = Combat.MAX_HEALTH
-	_health.value = Combat.MAX_HEALTH
-	_health.custom_minimum_size.y = 16
-	_health.add_theme_stylebox_override("background", UiStyle.box(Color("#0b0b0dfa"), Color("#8c746762"), 1, 0, 0, 3))
-	_health.add_theme_stylebox_override("fill", UiStyle.theme().get_stylebox("normal", "PrimaryButton"))
-	readout.add_child(_health)
-	combat.health_changed.connect(_health_changed)
-	UiStyle.place(UiStyle.button("Закончить", func(): menu_requested.emit()), self, Vector2(1096, 83), Vector2(144, 40))
 	combat.advanced = true
-	_meters.setup(self, Vector2(51, 196))
-	_other.setup(self, Vector2(793, 196), true)
+	_meters.setup(self, profiles.profile.nickname, false, true)
+	_other.setup(self, TARGETS[1], true, false)
 	_other.hide()
+	combat.health_changed.connect(_meters.set_health)
+	var title := UiStyle.heading("ТРЕНИРОВКА", 13, UiStyle.AMBER)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiStyle.place(title, self, Vector2(470, 16), Vector2(340, 20))
 	_switch = UiStyle.button(TARGETS[0], _cycle_target)
 	_switch.tooltip_text = "Сменить поведение соперника"
-	UiStyle.place(_switch, self, Vector2(737, 83), Vector2(340, 40))
+	UiStyle.place(_switch, self, Vector2(495, 42), Vector2(186, 32))
+	UiStyle.place(UiStyle.button("Пауза", _toggle_pause), self, Vector2(691, 42), Vector2(94, 32))
 	var tips := UiStyle.title(Controls.hints(profiles.profile.keys), 15, UiStyle.INK)
 	tips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiStyle.place(tips, self, Vector2(80, 647), Vector2(1120, 58))
@@ -137,7 +112,8 @@ func _reset_pair() -> void:
 	combat.guard = 100
 	combat.recover = 0
 	combat.energy = 100
-	_health_changed(combat.health)
+	_meters.set_health(combat.health)
+	_meters.update_values(combat.guard, combat.energy, false)
 	_take = null
 	_queued = -1
 	_freeze = 0
@@ -147,6 +123,10 @@ func _reset_pair() -> void:
 	_target.advanced = true
 	_other.visible = _target_mode > 0
 	if _target_mode:
+		_other.fighter_name.text = "Манекен" if _target_mode < 4 else "Спарринг-партнёр"
+		_other.set_health(_target.health)
+		_other.update_values(_target.guard, _target.energy, false)
+		_target.health_changed.connect(_other.set_health)
 		arena.rival = Arena.Fighter.new()
 		arena.add_child(arena.rival)
 		arena.set_duel_pose(false, -.53, 1)
@@ -166,7 +146,8 @@ func _strike(source: Combat, target: Combat, reverse: bool) -> void:
 	arena.effects.impact(receiver, kind != "hit", source.stop_ms, kind, low)
 	_freeze = maxf(_freeze, source.stop_ms * .001)
 	if target.health == 0:
-		_ko = .5
+		_ko = 2.0
+		_finisher = source.command
 
 func _physics_process(delta: float) -> void:
 	if paused:
@@ -175,6 +156,10 @@ func _physics_process(delta: float) -> void:
 		_freeze -= delta
 		return
 	if _ko > 0:
+		if combat.health == 0:
+			arena.knock_out(arena.actor, -1, _finisher)
+		if _target.health == 0:
+			arena.knock_out(arena.rival, 1, _finisher)
 		_ko -= delta
 		if _ko <= 0:
 			_reset_pair()
@@ -213,7 +198,6 @@ func _physics_process(delta: float) -> void:
 		_strike(combat, _target, false)
 		_strike(_target, combat, true)
 		_other.update_values(_target.guard, _target.energy, _target.stunned)
-		_switch.text = "%s · %d HP" % [TARGETS[_target_mode], _target.health]
 	_meters.update_values(combat.guard, combat.energy, combat.stunned)
 	if absf(_stride) > .35:
 		_step_timer -= delta
@@ -232,21 +216,21 @@ func _process(delta: float) -> void:
 		delta *= .35
 	if _target_mode:
 		arena.rival.technique = _target.command
-		arena.rival.animate(delta, 0, _target.state, _target.slot, _target.progress())
+		if not arena.falls.has(arena.rival):
+			arena.rival.animate(delta, 0, _target.state, _target.slot, _target.progress())
+	if arena.falls.has(arena.actor):
+		return
 	arena.actor.technique = combat.command
 	var move := _moves[combat.slot] if combat.slot >= 0 and combat.command != 8 else {}
 	arena.actor.animate(delta, _stride, combat.state, combat.slot, combat.progress(), move, _take)
 	arena.actor.track_limbs(delta, _take != null)
-
-func _health_changed(health: int) -> void:
-	create_tween().tween_property(_health, "value", health, .18)
-	_number.text = "%d / 100 HP" % health
 
 func _effect(slot: int) -> void:
 	arena.effects.action(int(_moves[slot].get("standard", slot)), arena.actor, _take != null)
 
 func _toggle_pause() -> void:
 	paused = not paused
+	arena.pause_falls(paused)
 	_pause_overlay.visible = paused
 	if paused:
 		_pause_overlay.modulate.a = .2

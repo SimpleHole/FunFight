@@ -122,13 +122,14 @@ func _show_friends() -> void:
 			mode.add_item("Обычная дуэль")
 			mode.add_item("Что выпало, тем и дерись")
 			mode.add_item("Арсенал · 6 атак, парирование и рывки")
+			mode.add_item("Эволюция · до трёх побед")
 			mode.select(_mode)
 			_list.add_child(mode)
 			var share := _share_option()
-			share.visible = _mode == 1
+			share.visible = _mode in [1, 3]
 			mode.item_selected.connect(func(index: int):
 				_mode = index
-				share.visible = index == 1
+				share.visible = index in [1, 3]
 			)
 			var invite := UiStyle.button("Пригласить на дуэль", func(): invite_requested.emit(id, mode.selected, share.button_pressed), true)
 			invite.disabled = not social.connected or not friend.online
@@ -149,10 +150,10 @@ func _show_requests() -> void:
 		_list.add_child(UiStyle.title("Новых заявок и приглашений нет", 16, UiStyle.MUTED))
 	for invite: Dictionary in social.invites:
 		var code: String = invite.code
-		var mode := maxi(0, ["classic", "random", "trial"].find(invite.get("mode", "classic")))
-		var row := _entry("%s · %s" % [invite.name, ["Дуэль", "Раздача", "Арсенал"][mode]])
+		var mode := maxi(0, ["classic", "random", "trial", "evolution"].find(invite.get("mode", "classic")))
+		var row := _entry("%s · %s" % [invite.name, ["Дуэль", "Раздача", "Арсенал", "Эволюция"][mode]])
 		var share := _share_option()
-		share.visible = mode == 1
+		share.visible = mode in [1, 3]
 		row.add_child(UiStyle.button("Принять дуэль", func(): join_requested.emit(code, mode, share.button_pressed), true))
 	for request: Dictionary in social.incoming:
 		var id: String = request.id

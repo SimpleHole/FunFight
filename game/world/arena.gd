@@ -16,6 +16,10 @@ const Stage := preload("res://game/world/temple_stage.gd")
 const Fighter = preload("res://game/world/fighter_visual.gd")
 const Effects = preload("res://game/world/effects.gd")
 
+const Knockout = preload("res://game/world/knockout.gd")
+var falls: Dictionary[Fighter, Knockout] = {}
+var _lanterns: Array[Node3D] = []
+var _debris: Array[RigidBody3D] = []
 var actor := Fighter.new()
 var rival: Fighter
 var camera := Camera3D.new()
@@ -49,6 +53,7 @@ func _ready() -> void:
 	set_mode("menu", true)
 
 func set_mode(mode: String, immediate := false) -> void:
+	clear_falls()
 	_mode = mode
 	stage.set_view(mode)
 	var next_position := Vector3(1.35, .015, .45)
@@ -79,6 +84,7 @@ func prepare_duel(local_id: String, local_model: PackedScene, rival_id: String, 
 	return rival.set_fighter(rival_id, rival_model)
 
 func start_duel(side: int) -> void:
+	clear_falls()
 	spotlight = null
 	actor.visible = true
 	rival.visible = true
@@ -97,6 +103,7 @@ func set_duel_pose(other: bool, x: float, facing: int) -> void:
 	fighter.rotation.y = facing * PI * .5
 
 func end_duel() -> void:
+	clear_falls()
 	spotlight = null
 	actor.visible = true
 	if is_instance_valid(rival):
@@ -184,6 +191,11 @@ func present(delta: float) -> void:
 		camera.v_offset = 0
 	effects.shake = move_toward(effects.shake, 0, delta * .38)
 	effects.punch_zoom = move_toward(effects.punch_zoom, 0, delta * 1.1)
+	if not falls.is_empty():
+		var x1 := actor.joint("Hips").x
+		var x2 := rival.joint("Hips").x if rival else x1
+		target = Vector3((x1 + x2) * .5, .88, 0)
+		size = maxf(3.5, (absf(x1 - x2) + 2.9) / get_viewport().get_visible_rect().size.aspect())
 	var alpha := 1.0 - exp(-delta * 7)
 	_camera_target = _camera_target.lerp(target, alpha)
 	camera.size = lerpf(camera.size, size, alpha)
@@ -230,11 +242,34 @@ func _build_room() -> void:
 	_box(Vector3(0, FLOOR_TOP - .14, 0), Vector3(DECK.x, .28, DECK.y), stone, true)
 	_build_bounds()
 	add_child(stage)
+	# The apron lies below the deck. Invisible gameplay walls never trap a falling body.
+	_static_box(self, Vector3(0, -.37, 0), Vector3(29, .2, 17), Knockout.FLOOR)
+	for side in [-1, 1]:
+		var lamp := stage._stone_lantern(stage._outdoors, Vector3(side * (DECK.x * .5 + .45), -.27, -.14))
+		_lanterns.append(lamp)
+		var sensor := Area3D.new()
+		sensor.collision_layer = 0
+		sensor.collision_mask = Knockout.LIMB
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(.43, .95, .45)
+		shape.shape = box
+		shape.position.y = .475
+		sensor.add_child(shape)
+		lamp.add_child(sensor)
+		sensor.body_entered.connect(_break_lantern.bind(lamp))
 	var moonlight := DirectionalLight3D.new()
 	moonlight.rotation_degrees = Vector3(-36, 146, 0)
 	moonlight.light_color = Color("#b9c6e5")
 	moonlight.light_energy = .66
 	add_child(moonlight)
+	# Light the fighters' edges without lifting the lanterns or the floor.
+	var edge := DirectionalLight3D.new()
+	edge.light_cull_mask = 2
+	edge.rotation_degrees = Vector3(-18, 167, 0)
+	edge.light_color = Color("#add9ff")
+	edge.light_energy = 1.18
+	add_child(edge)
 
 	_lamp(Vector3(1.15, 3.6, 3.9), Color("#ffe3c2"), 2.40, 8, true)
 	_lamp(Vector3(-4.3, 3.15, 2.6), Color("#b8cbe6"), 1.15, 8, true)
@@ -252,10 +287,12 @@ func _box(at: Vector3, size: Vector3, material: Material, collision := false) ->
 	part.position = at
 	add_child(part)
 	if collision:
-		_static_box(part, Vector3.ZERO, size)
+		_static_box(part, Vector3.ZERO, size, 1 | Knockout.FLOOR)
 
-func _static_box(parent: Node3D, at: Vector3, dimensions: Vector3) -> void:
+func _static_box(parent: Node3D, at: Vector3, dimensions: Vector3, layer := 1) -> void:
 	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
 	var collider := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	body.position = at
@@ -276,3 +313,58 @@ func _lamp(at: Vector3, color: Color, energy: float, radius: float, shadows: boo
 	add_child(light)
 	return light
 
+
+func knock_out(target: Fighter, direction: float, command: int) -> void:
+	if falls.has(target):
+		return
+	var fall := Knockout.new()
+	falls[target] = fall
+	add_child(fall)
+	fall.launch(target, direction, command)
+
+func clear_falls() -> void:
+	for fall: Knockout in falls.values():
+		fall.restore()
+	falls.clear()
+	for piece in _debris:
+		piece.queue_free()
+	_debris.clear()
+	for lamp in _lanterns:
+		lamp.show()
+
+func pause_falls(value: bool) -> void:
+	for fall: Knockout in falls.values():
+		fall.set_paused(value)
+	for piece in _debris:
+		piece.freeze = value
+
+func _break_lantern(body: Node3D, lamp: Node3D) -> void:
+	if not lamp.visible or falls.is_empty() or not body is RigidBody3D:
+		return
+	lamp.hide()
+	_scatter.call_deferred(lamp, body.linear_velocity)
+
+func _scatter(lamp: Node3D, velocity: Vector3) -> void:
+	if lamp.visible or falls.is_empty():
+		return
+	for part in lamp.get_children():
+		if not part is MeshInstance3D or part.name == "LampCore":
+			continue
+		var piece := RigidBody3D.new()
+		piece.collision_layer = 0
+		piece.collision_mask = Knockout.FLOOR
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = part.get_aabb().size
+		shape.shape = box
+		piece.add_child(shape)
+		var visual := MeshInstance3D.new()
+		visual.mesh = part.mesh
+		visual.material_override = part.material_override
+		piece.add_child(visual)
+		add_child(piece)
+		piece.global_transform = part.global_transform
+		var spread: Vector3 = part.global_position - lamp.global_position
+		piece.linear_velocity = velocity * .32 + spread * 2.3 + Vector3.UP * .46
+		piece.angular_velocity = Vector3(3, spread.x * 11, -velocity.x)
+		_debris.append(piece)

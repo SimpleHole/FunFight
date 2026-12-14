@@ -22,7 +22,7 @@ var _dragging := false
 var _preview_player: AnimationPlayer
 
 func _ready() -> void:
-	size = Vector2i(560, 620) if showcase else PREVIEW_SIZE
+	size = Vector2i(800, 880) if showcase else PREVIEW_SIZE
 	if motion_size != Vector2i.ZERO:
 		size = motion_size
 	own_world_3d = true
@@ -41,7 +41,7 @@ func _ready() -> void:
 	add_child(world)
 	_light(Vector3(-2.8, 3.6, 4.5), Color("#ffe8d5"), 1.42 if showcase else 1.8)
 	_light(Vector3(3.4, .8, 2.7), Color("#afaab3") if showcase else Color("#a6bdff"), .68 if showcase else .92)
-	_light(Vector3(.4, 2.4, -3.7), Color("#f29462") if showcase else Color("#e4e4ff"), 1.35)
+	_light(Vector3(2.3, 1.8, -3.7), Color("#b7d9ff"), 2.65 if showcase else 2.0)
 	add_child(_pivot)
 	actor.load_on_ready = false
 	_pivot.add_child(actor)
@@ -58,6 +58,9 @@ func open_model(id: String, packed: PackedScene) -> bool:
 	var has_gallery_clip := not gallery_clip.is_empty() and _prepare_animation(gallery_clip)
 	if has_gallery_clip:
 		actor.skeleton.reset_bone_poses()
+		_play_preview_animation()
+		_preview_player.seek(.36 + Models.SOMA_HERO_NAMES.keys().find(id) * .18, true)
+		_preview_player.pause()
 		actor.position.y = 0
 	elif motion_size == Vector2i.ZERO:
 		actor.animate_standing(.35)
@@ -89,8 +92,10 @@ func open_model(id: String, packed: PackedScene) -> bool:
 	_camera.size = _base_size
 	_camera.position = target + Vector3(0, .21, 4.6)
 	_camera.look_at(target)
-	_pivot.rotation.y = YAW
-	if motion_size == Vector2i.ZERO and not has_gallery_clip and _prepare_animation(""):
+	if motion_size == Vector2i.ZERO:
+		_yaw = {"aster": .38, Models.DEMON_ID: -.62, Models.FROG_ID: .24, Models.RED_FIGHTER_ID: -.25}.get(id, YAW)
+	_pivot.rotation.y = _yaw
+	if motion_size == Vector2i.ZERO and not has_gallery_clip and not showcase and _prepare_animation(""):
 		_play_preview_animation()
 	return true
 

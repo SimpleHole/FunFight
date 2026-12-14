@@ -218,7 +218,7 @@ func _lantern(parent: Node3D, at: Vector3) -> void:
 	_pendulums.append(pivot)
 	_lamp_lights.append(light)
 
-func _stone_lantern(parent: Node3D, at: Vector3) -> void:
+func _stone_lantern(parent: Node3D, at: Vector3) -> Node3D:
 	var stand := _group(parent, at, "StoneLantern")
 	_box(stand, Vector3(0, .06, 0), Vector3(.49, .12, .49), _stone, "Base")
 	_cylinder(stand, Vector3(0, .28, 0), .095, .133, .34, _stone, 8, "Pedestal")
@@ -229,6 +229,7 @@ func _stone_lantern(parent: Node3D, at: Vector3) -> void:
 			_box(stand, Vector3(x, .67, z), Vector3(.052, .27, .052), _stone, "LatticeCorner")
 	_cylinder(stand, Vector3(0, .85, 0), .098, .30, .21, _stone, 4, "StoneCanopy").rotation.y = PI / 4
 	_lamp(stand, Vector3(0, .68, .13), .72, 2.6)
+	return stand
 
 func _tree(parent: Node3D, at: Vector3, scale_factor: float, toward: int) -> void:
 	var tree := _group(parent, at, "Maple")

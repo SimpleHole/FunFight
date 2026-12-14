@@ -9,7 +9,10 @@ const Clips = preload("res://game/online/clips.gd")
 const Exchange = preload("res://game/ui/moves/move_exchange.gd")
 const Source = preload("res://game/ui/moves/move_source.gd")
 
-const CARD_WIDTH := 213.0
+const CARD_WIDTH := 266.0
+const VICTORY := 4
+const SLOT_NAMES := Profiles.SLOTS + ["Победа"]
+const KINDS := ["", "attack", "block", "victory"]
 const DRAG_THRESHOLD := 6.0
 
 class MoveTile extends PanelContainer:
@@ -35,10 +38,15 @@ var _hero: String
 var _model: PackedScene
 var _still: Preview
 var _rest_texture: Texture2D
+var _poses := {}
+var _poses_dirty := true
+var _visible_cards: Array[Card] = []
+var _modal: ColorRect
+var _viewer: Preview
 var _hover_previews: Array[Preview] = []
 var _cards: Dictionary = {}
 var _slots: Array[Slot] = []
-var _slot_tweens: Array[Tween] = [null, null, null, null]
+var _slot_tweens: Array[Tween] = [null, null, null, null, null]
 var _hovered: MoveTile
 var _grid := GridContainer.new()
 var _scroll := ScrollContainer.new()
@@ -101,6 +109,8 @@ func _ready() -> void:
 	_filter.accessibility_name = "Тип приёма"
 	for label in ["Все", "Удары", "Блоки"]:
 		_filter.add_item(label)
+	if not foreign:
+		_filter.add_item("Победы")
 	_filter.custom_minimum_size.x = 145
 	_filter.item_selected.connect(func(_index: int): _apply_filter())
 	toolbar.add_child(_filter)
@@ -121,16 +131,18 @@ func _ready() -> void:
 	_grid.add_theme_constant_override("v_separation", 10)
 	content.add_child(_grid)
 	_scroll.resized.connect(_fit_columns)
+	_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _poses_dirty = true)
 	if foreign:
 		_make_pagination(layout)
 		_load_page()
 	else:
-		for move: Dictionary in profiles.moves():
+		for move: Dictionary in profiles.profile.get("victories", []) + profiles.moves():
 			_make_card(move)
 		_refresh_slots()
 		_apply_filter()
 		_refresh_publications()
 		if _cards.has(reveal_id):
+			_grid.move_child(_cards[reveal_id], 0)
 			_reveal_card.call_deferred(_cards[reveal_id])
 		get_window().focus_exited.connect(_abort_drag)
 	_fit_columns()
@@ -159,11 +171,70 @@ func _publish_stance() -> void:
 		for slot in _slots:
 			if not slot.move.is_empty() and slot.image.texture == null:
 				slot.image.texture = _rest_texture
-	_still.queue_free()
-	_still = null
+	_render_poses()
 
-func _new_preview() -> Preview:
+func _pose_key(move: Dictionary) -> String:
+	return str(move.get("standard", move.get("id", "")))
+
+func _texture(move: Dictionary) -> Texture2D:
+	return _poses.get(_pose_key(move), _rest_texture)
+
+func _take_for(move: Dictionary) -> Take:
+	if foreign:
+		return Clips.decode(_page_data[move.id], _bones) if _page_data.has(move.id) else null
+	return resolve_take.call(move)
+
+func _render_poses() -> void:
+	# One offscreen actor, only the visible rows. Let scrolling settle before decoding clips.
+	while is_inside_tree():
+		await get_tree().create_timer(.14).timeout
+		if not is_inside_tree():
+			return
+		if not _poses_dirty or _modal:
+			continue
+		_poses_dirty = false
+		var offset := _scroll.scroll_vertical
+		var bounds := _scroll.get_global_rect()
+		var tiles: Array[MoveTile] = []
+		tiles.append_array(_slots)
+		for card: Card in _cards.values():
+			if card.visible and bounds.intersects(card.get_global_rect()):
+				tiles.append(card)
+		for old in _visible_cards:
+			if is_instance_valid(old) and not tiles.has(old) and old.image.texture is ImageTexture:
+				old.image.texture = _rest_texture
+		_visible_cards.clear()
+		for tile in tiles:
+			if not is_instance_valid(tile) or offset != _scroll.scroll_vertical or _modal:
+				break
+			if tile is Card:
+				_visible_cards.append(tile)
+			var move: Dictionary = tile.move
+			if move.is_empty():
+				continue
+			var key := _pose_key(move)
+			if not _poses.has(key):
+				var take := _take_for(move)
+				if not move.has("standard") and take == null:
+					continue
+				_still.pose(move, take)
+				await RenderingServer.frame_post_draw
+				await RenderingServer.frame_post_draw
+				if not is_inside_tree():
+					return
+				_still.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				var frame := _still.get_texture().get_image()
+				if frame == null or frame.is_empty():
+					continue
+				if _poses.size() >= 48:
+					_poses.erase(_poses.keys()[0])
+				_poses[key] = ImageTexture.create_from_image(frame)
+			if is_instance_valid(tile) and tile.move == move and not tile.image.texture is ViewportTexture:
+				tile.image.texture = _poses[key]
+
+func _new_preview(large := false) -> Preview:
 	var preview := Preview.new()
+	preview.interactive = large
 	add_child(preview)
 	if _model == null or not preview.open_model(_hero, _model):
 		_hero = HeroModels.DEFAULT_ID
@@ -172,39 +243,50 @@ func _new_preview() -> Preview:
 	return preview
 
 func _make_slots(layout: VBoxContainer) -> void:
-	layout.add_child(UiStyle.heading("Активные приёмы", 20))
+	var heading := UiStyle.row(10)
+	layout.add_child(heading)
+	heading.add_child(UiStyle.heading("Боевые слоты", 20))
+	var hint := UiStyle.title("Нажмите для просмотра или перетащите движение в слот", 14, UiStyle.MUTED)
+	hint.size_flags_horizontal = SIZE_EXPAND_FILL
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	heading.add_child(hint)
 	var panel := UiStyle.row(10)
 	layout.add_child(panel)
-	for i in Profiles.SLOTS.size():
+	for i in SLOT_NAMES.size():
 		var frame := Slot.new()
 		frame.size_flags_horizontal = SIZE_EXPAND_FILL
 		frame.custom_minimum_size.y = 102
 		frame.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.NESTED, UiStyle.LINE, 1, 8, 6, 8))
+		if i == VICTORY:
+			frame.add_theme_stylebox_override("panel", UiStyle.box(Color("#34221cee"), UiStyle.AMBER, 1, 8, 6, 8))
 		panel.add_child(frame)
 		_slots.append(frame)
 		var details := UiStyle.row(7)
 		frame.add_child(details)
-		var image := UiStyle.texture(null, Vector2(82, 78))
+		var image := UiStyle.texture(null, Vector2(62, 76))
 		details.add_child(image)
 		var copy := UiStyle.column(4)
 		copy.alignment = BoxContainer.ALIGNMENT_CENTER
 		copy.size_flags_horizontal = SIZE_EXPAND_FILL
 		details.add_child(copy)
-		copy.add_child(UiStyle.title(Profiles.SLOTS[i], 13, UiStyle.BLUE))
+		copy.add_child(UiStyle.title(SLOT_NAMES[i], 14, UiStyle.AMBER if i == VICTORY else UiStyle.BLUE))
 		var name := UiStyle.title("", 15)
 		name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		copy.add_child(name)
 		var clear := UiStyle.button("×", func(): _clear_slot(i))
 		clear.tooltip_text = "Освободить слот"
-		clear.accessibility_name = clear.tooltip_text + " " + Profiles.SLOTS[i]
+		clear.accessibility_name = clear.tooltip_text + " " + SLOT_NAMES[i]
 		clear.size_flags_vertical = SIZE_SHRINK_BEGIN
 		details.add_child(clear)
 		frame.image = image
 		frame.caption = name
+		if i == VICTORY:
+			name.text = "Стандартная"
 		frame.clear_button = clear
 		clear.hide()
 
 func _make_card(move: Dictionary) -> void:
+	_poses_dirty = true
 	var card := Card.new()
 	card.size_flags_horizontal = SIZE_EXPAND_FILL
 	card.custom_minimum_size.x = CARD_WIDTH
@@ -216,17 +298,19 @@ func _make_card(move: Dictionary) -> void:
 	var col := UiStyle.column(6)
 	col.mouse_filter = MOUSE_FILTER_IGNORE
 	card.add_child(col)
-	var image := UiStyle.texture(_rest_texture, Vector2(0, 135))
+	var image := UiStyle.texture(_rest_texture, Vector2(0, 186))
 	col.add_child(image)
 	card.image = image
 	var name := UiStyle.title(move.name, 17)
 	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name.mouse_filter = MOUSE_FILTER_PASS
 	name.tooltip_text = move.name
 	col.add_child(name)
 	var labels := UiStyle.row(4)
 	labels.mouse_filter = MOUSE_FILTER_IGNORE
 	col.add_child(labels)
-	var type := UiStyle.title("Удар" if move.kind == "attack" else "Блок", 13, UiStyle.MUTED)
+	var type := UiStyle.title({"attack": "Удар", "block": "Блок", "victory": "Победа"}[move.kind], 14,
+		UiStyle.AMBER if move.kind == "victory" else UiStyle.MUTED)
 	type.size_flags_horizontal = SIZE_EXPAND_FILL
 	labels.add_child(type)
 	var activity := UiStyle.title("", 13)
@@ -247,24 +331,26 @@ func _make_card(move: Dictionary) -> void:
 		col.add_child(card.progress)
 		_download_state(card)
 	else:
-		if not move.has("standard") and not move.has("checksum"):
+		if move.kind != "victory" and not move.has("standard") and not move.has("checksum"):
 			card.visibility = OptionButton.new()
 			card.visibility.accessibility_name = "Статус публикации " + move.name
 			card.visibility.add_item("Закрыт")
 			card.visibility.add_item("Опубликован")
 			card.visibility.item_selected.connect(_change_publication.bind(card))
 			col.add_child(card.visibility)
-		card.gui_input.connect(_card_input.bind(card))
+	card.gui_input.connect(_card_input.bind(card))
 
 func _fit_columns() -> void:
+	_poses_dirty = true
 	_grid.columns = maxi(1, floori((_scroll.size.x - 8) / (CARD_WIDTH + 10)))
 
 func _apply_filter() -> void:
+	_poses_dirty = true
 	if foreign:
 		_search_delay.start()
 		return
 	var query := _search.text.strip_edges().to_lower()
-	var kind := "" if _filter.selected == 0 else ("attack" if _filter.selected == 1 else "block")
+	var kind: String = KINDS[_filter.selected]
 	var shown := 0
 	for card: Card in _cards.values():
 		var move := card.move
@@ -280,9 +366,10 @@ func _reveal_card(card: Card) -> void:
 	create_tween().tween_property(card, "modulate:a", 1.0, .4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _refresh_slots() -> void:
+	_poses_dirty = true
 	var active: Dictionary = {}
 	for i in _slots.size():
-		var move := profiles.equipped(i)
+		var move: Dictionary = profiles.profile.get("victory", {}) if i == VICTORY else profiles.equipped(i)
 		var id := str(move.get("id", ""))
 		if not id.is_empty():
 			active[id] = true
@@ -295,10 +382,11 @@ func _refresh_slots() -> void:
 		if _hovered == slot:
 			_hovered = null
 		slot.move = move
-		slot.caption.text = str(move.get("name", ""))
+		slot.caption.text = str(move.get("name", "Стандартная" if i == VICTORY else ""))
 		slot.caption.tooltip_text = slot.caption.text
+		slot.tooltip_text = slot.caption.text
 		slot.clear_button.visible = not id.is_empty()
-		slot.image.texture = null if id.is_empty() else _rest_texture
+		slot.image.texture = null if id.is_empty() else _texture(move)
 		if not id.is_empty():
 			slot.image.modulate.a = 0.0
 			create_tween().tween_property(slot.image, "modulate:a", 1.0, .22)
@@ -319,7 +407,7 @@ func _process(delta: float) -> void:
 			_drop_slot = hovered
 			_highlight_slots()
 	var tile: MoveTile
-	if _ghost == null:
+	if _ghost == null and not _modal:
 		var control := get_viewport().gui_get_hovered_control()
 		while control and control != self:
 			if control is MoveTile and control.is_visible_in_tree():
@@ -351,17 +439,13 @@ func _set_hover(tile: MoveTile) -> void:
 	var move := tile.move
 	if player.target != image:
 		_reset_thumbnail(player)
-	var take: Take
-	if foreign:
-		if _page_data.has(move.id):
-			take = Clips.decode(_page_data[move.id], _bones)
-	else:
-		take = resolve_take.call(move)
+	var take := _take_for(move)
 	if not move.has("standard") and take == null:
 		return
 	player.play(move, take)
 	if player.target != image:
-		player.present_in(image, _rest_texture)
+		image.set_meta("motion", move)
+		player.present_in(image, _texture(move))
 
 func _make_pagination(layout: VBoxContainer) -> void:
 	var footer := UiStyle.row(8)
@@ -472,6 +556,7 @@ func _fetch_done(result: Dictionary, id: String, connection: Exchange) -> void:
 	var data: PackedByteArray = result.get("data", PackedByteArray())
 	if result.get("done") == true and data.size() == Clips.BYTES and Clips.digest(data) == card.move.checksum:
 		_page_data[id] = data
+		_poses_dirty = true
 		card.move.online = true
 		card.download.tooltip_text = ""
 		if _hovered == card:
@@ -612,7 +697,7 @@ func _exit_tree() -> void:
 
 func _reset_thumbnail(preview: Preview) -> void:
 	if preview.target:
-		preview.target.texture = _rest_texture
+		preview.target.texture = _texture(preview.target.get_meta("motion", {}))
 	preview.clear()
 
 func _card_input(event: InputEvent, card: Card) -> void:
@@ -622,6 +707,11 @@ func _card_input(event: InputEvent, card: Card) -> void:
 		card.accept_event()
 
 func _input(event: InputEvent) -> void:
+	if _modal:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_close_viewer()
+			get_viewport().set_input_as_handled()
+		return
 	if _candidate == null or _settling:
 		return
 	if event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
@@ -632,12 +722,18 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventMouseMotion and _ghost == null:
 			var card_pointer: Vector2 = _candidate.get_global_transform_with_canvas().affine_inverse() * event.position
 			if card_pointer.distance_to(_origin) >= DRAG_THRESHOLD:
-				_begin_drag()
+				if foreign:
+					_candidate = null
+				else:
+					_begin_drag()
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			if _ghost:
 				_finish_drag(_compatible_slot(get_global_transform() * _drag_pointer))
 			else:
+				var card := _candidate
 				_candidate = null
+				if card.get_global_rect().has_point(event.position):
+					_open_viewer(card)
 
 func _begin_drag() -> void:
 	_ghost = PanelContainer.new()
@@ -654,33 +750,39 @@ func _begin_drag() -> void:
 		control.mouse_filter = MOUSE_FILTER_IGNORE
 		control.focus_mode = FOCUS_NONE
 	var image := details.get_child(0) as TextureRect
-	image.texture = _rest_texture
+	image.texture = _texture(_candidate.move)
 	_candidate.modulate.a = .40
 	_drag_lift = 0.0
 	_ghost.create_tween().tween_property(self, "_drag_lift", -13.0, .15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_drop_slot = -1
 	_highlight_slots()
 
+func _kind(i: int) -> String:
+	return "victory" if i == VICTORY else Profiles.slot_kind(i)
+
+func _assign(id: String, slot: int) -> bool:
+	return profiles.assign_victory(id) if slot == VICTORY else profiles.assign(id, slot)
+
 func _compatible_slot(at: Vector2) -> int:
 	var move := _candidate.move
 	for i in _slots.size():
-		if move.kind == Profiles.slot_kind(i) and _slots[i].get_global_rect().has_point(at):
+		if move.kind == _kind(i) and _slots[i].get_global_rect().has_point(at):
 			return i
 	return -1
 
 func _highlight_slots() -> void:
 	var move := _candidate.move if _candidate and not _settling else {}
 	for i in _slots.size():
-		var compatible: bool = move.get("kind") == Profiles.slot_kind(i)
+		var compatible: bool = move.get("kind") == _kind(i)
 		var selected := compatible and i == _drop_slot
-		var edge := UiStyle.AMBER if selected else (Color(UiStyle.BLUE, .62) if compatible else UiStyle.LINE)
+		var edge := UiStyle.AMBER if selected else (UiStyle.BLUE if compatible else (UiStyle.AMBER if i == VICTORY else UiStyle.LINE))
 		var opacity := .48 if not move.is_empty() and not compatible else 1.0
 		if _slot_tweens[i]:
 			_slot_tweens[i].kill()
 		var style := _slots[i].get_theme_stylebox("panel") as StyleBoxFlat
 		var tween := _slots[i].create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tween.tween_property(style, "border_color", edge, .15)
-		tween.tween_property(style, "bg_color", Color("#5e3529f0") if selected else UiStyle.NESTED, .15)
+		tween.tween_property(style, "bg_color", Color("#5e3529f0") if selected else (Color("#34221cee") if i == VICTORY else UiStyle.NESTED), .15)
 		tween.tween_property(_slots[i], "modulate:a", opacity, .15)
 		_slot_tweens[i] = tween
 
@@ -693,7 +795,7 @@ func _abort_drag() -> void:
 func _finish_drag(slot: int) -> void:
 	if slot >= 0:
 		var move := _candidate.move
-		if not profiles.assign(move.id, slot):
+		if not _assign(move.id, slot):
 			_show_error()
 			slot = -1
 		else:
@@ -718,7 +820,7 @@ func _finish_drag(slot: int) -> void:
 	)
 
 func _clear_slot(slot: int) -> void:
-	if profiles.assign("", slot):
+	if _assign("", slot):
 		_status.hide()
 		_refresh_slots()
 	else:
@@ -726,3 +828,61 @@ func _clear_slot(slot: int) -> void:
 
 func _show_error() -> void:
 	_report(profiles.error, true)
+
+func _open_viewer(card: Card) -> void:
+	var move := card.move
+	var take := _take_for(move)
+	if not move.has("standard") and take == null:
+		_report("Анимация пока недоступна.", true)
+		return
+	_set_hover(null)
+	_modal = ColorRect.new()
+	_modal.color = Color("#080910dc")
+	_modal.z_index = 4
+	get_parent().add_child(_modal)
+	_modal.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	_modal.add_child(center)
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var panel := UiStyle.glass_panel()
+	center.add_child(panel)
+	var body := UiStyle.column(10)
+	panel.add_child(body)
+	var header := UiStyle.row(10)
+	body.add_child(header)
+	var title := UiStyle.heading(move.name, 22)
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	title.mouse_filter = MOUSE_FILTER_PASS
+	title.tooltip_text = move.name
+	header.add_child(title)
+	var close := UiStyle.button("Закрыть  ·  Esc", _close_viewer)
+	header.add_child(close)
+	close.grab_focus()
+	_viewer = _new_preview(true)
+	body.add_child(UiStyle.texture(_viewer.get_texture(), Vector2(560, 480)))
+	_viewer.play(move, take)
+	if not foreign:
+		var buttons := UiStyle.row(8)
+		body.add_child(buttons)
+		for i in SLOT_NAMES.size():
+			if _kind(i) == move.kind:
+				var button := UiStyle.button("Назначить  ·  " + SLOT_NAMES[i], _equip.bind(move.id, i), true)
+				button.size_flags_horizontal = SIZE_EXPAND_FILL
+				buttons.add_child(button)
+
+func _equip(id: String, slot: int) -> void:
+	_close_viewer()
+	if _assign(id, slot):
+		_status.hide()
+		_refresh_slots()
+	else:
+		_show_error()
+
+func _close_viewer() -> void:
+	_poses_dirty = true
+	_viewer.clear()
+	_viewer.queue_free()
+	_viewer = null
+	_modal.queue_free()
+	_modal = null

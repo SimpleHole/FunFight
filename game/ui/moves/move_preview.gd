@@ -5,7 +5,7 @@ signal rested
 const Take = preload("res://game/motion/take.gd")
 const Rules = preload("res://game/combat/rules.gd")
 const RETURN_TIME := .23
-const THUMBNAIL_SIZE := Vector2i(176, 152)
+const THUMBNAIL_SIZE := Vector2i(256, 216)
 
 var interactive := false
 var playing := false
@@ -65,6 +65,13 @@ func play(move: Dictionary, take: Take) -> void:
 	if _entry_left == 0.0:
 		actor.animate(.6, 0, 0, _slot, 0, _move, _take)
 	activate()
+
+func pose(move: Dictionary, take: Take) -> void:
+	play(move, take)
+	actor.animate(.6, 0, 0, _slot, .43, move, take)
+	playing = false
+	set_process(false)
+	render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 func release() -> void:
 	playing = false

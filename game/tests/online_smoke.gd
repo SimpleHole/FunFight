@@ -139,7 +139,7 @@ func run() -> void:
 		_check(_markers_match(left, expected_wins) and _markers_match(right, expected_wins), "round win indicators")
 		if number < 3:
 			_check(left._phase == "fight" and right._phase == "fight", "the match continues until two wins")
-	if not await _until(func(): return left._phase == "result" and right._phase == "result", "both result screens"):
+	if not await _until(func(): return left._phase == "result" and right._phase == "result" and left._duel._result_panel.visible and right._duel._result_panel.visible, "both result screens after knockout"):
 		return
 	_check(_contains_label(left, "Победа") and _contains_label(right, "Поражение"), "winner and loser UI")
 	if _test_friends:
@@ -166,7 +166,7 @@ func run() -> void:
 		return
 	if not await _round_active(left, 2) or not await _approach(left) or not await _win_round(right, left):
 		return
-	if not await _until(func(): return right._phase == "result" and left._phase == "result", "second player wins rematch"):
+	if not await _until(func(): return right._phase == "result" and left._phase == "result" and right._duel._result_panel.visible and left._duel._result_panel.visible, "second player wins rematch"):
 		return
 	_check(b.arena.spotlight == b.arena.actor and a.arena.spotlight == a.arena.rival and right._duel._celebration.is_empty(), "default victory on rematch")
 	_press(left._duel, "Реванш")
@@ -343,6 +343,7 @@ func _offline(game: Node) -> void:
 func _client(login: String, hero: String) -> Node:
 	var game := Game.instantiate()
 	game.profiles.storage_root = _folder.path_join(login) + "/"
+	game.preferences.storage_path = game.profiles.storage_root + "test-display.cfg"
 	root.add_child(game)
 	if not game.profiles.authenticate(login, "Online-Isolated-Test-Password", true):
 		push_error(game.profiles.error)

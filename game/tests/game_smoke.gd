@@ -101,7 +101,7 @@ func run() -> void:
 			break
 	check(game._page == "moves", "library opens from top navigation")
 	var browse = game._screen.get_child(game._screen.get_child_count() - 1)
-	check(browse._slots.size() == 4, "library opens with four active slots")
+	check(browse._slots.size() == 5, "library opens with four combat slots and a victory slot")
 	# The creator is a subtab, not a top-level destination.
 	var subtabs: Control = game._screen.get_child(game._screen.get_child_count() - 2)
 	subtabs.get_child(1).pressed.emit()
@@ -216,6 +216,12 @@ func run() -> void:
 	if not gallery._tiles.has("aster") or gallery._live == null:
 		quit(1)
 		return
+	# A centered row moves when the third thumbnail arrives. Wait for layout
+	# before picking points, then inject viewport-local coordinates exactly once.
+	while gallery._tiles.size() < 3 and not gallery._remaining.is_empty() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	await process_frame
+	await process_frame
 	await shot("heroes-eclipse")
 	var aster_tile: HeroTile = gallery._tiles.aster
 	if DisplayServer.get_name() == "headless":
@@ -246,7 +252,7 @@ func run() -> void:
 		wheel.position = point + Vector2(140, 0)
 		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
 		wheel.pressed = true
-		Input.parse_input_event(wheel)
+		root.push_input(wheel, true)
 		await process_frame
 		check(gallery._live._zoom < 1.0, "mouse wheel zooms the selected 3D model")
 		var before := gallery._live._yaw
@@ -335,6 +341,12 @@ func run() -> void:
 	await press(KEY_ESCAPE)
 	check(not training.paused, "keyboard resume")
 	training._cycle_target()
+	training._target.health = 1
+	training._begin(1)
+	await create_timer(.68).timeout
+	check(game.arena.falls.has(game.arena.rival), "training knockout after hitstop")
+	await create_timer(2.15).timeout
+	check(game.arena.falls.is_empty() and training._target.health == 100, "dummy recovers after knockout")
 	training._cycle_target()
 	var breaker := InputEventKey.new()
 	breaker.pressed = true
@@ -388,7 +400,7 @@ func exercise_creator_camera(studio: Control) -> void:
 		motion.position = center
 		motion.relative = Vector2(128, 0)
 		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
-		Input.parse_input_event(motion)
+		root.push_input(motion, true)
 		await process_frame
 	await mouse_button(center, false)
 	check(preview._yaw - yaw > TAU, "creator mouse drag rotates the model through 360 degrees")
@@ -397,7 +409,7 @@ func exercise_creator_camera(studio: Control) -> void:
 	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
 	wheel.factor = 1
 	wheel.pressed = true
-	Input.parse_input_event(wheel)
+	root.push_input(wheel, true)
 	await process_frame
 	check(preview._zoom < zoom, "creator wheel zooms the model")
 
@@ -530,7 +542,7 @@ func exercise_slot_preview(browse: Control) -> void:
 		await move_pointer(browse._search.get_global_rect().get_center())
 	check(not preview.playing and preview.is_processing(), "leaving the slot starts a smooth return to stance")
 	await create_timer(.27).timeout
-	check(not preview.is_processing() and slot.image.texture == browse._rest_texture, "the slot returns to the shared still preview")
+	check(not preview.is_processing() and slot.image.texture == browse._texture(slot.move), "the slot returns to the cached pose")
 	if headless:
 		browse._set_hover(slot)
 	else:
@@ -541,7 +553,7 @@ func exercise_slot_preview(browse: Control) -> void:
 func move_pointer(point: Vector2) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
-	Input.parse_input_event(motion)
+	root.push_input(motion, true)
 	await process_frame
 	await process_frame
 
@@ -551,7 +563,7 @@ func mouse_button(point: Vector2, pressed: bool) -> void:
 	button.position = point
 	button.button_index = MOUSE_BUTTON_LEFT
 	button.pressed = pressed
-	Input.parse_input_event(button)
+	root.push_input(button, true)
 	await process_frame
 
 func stage_fixture(source: String, destination: String) -> void:
@@ -676,25 +688,25 @@ func exercise_soma_take(take: Take) -> void:
 func hero_click(point: Vector2, drag_by := Vector2.ZERO) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
-	Input.parse_input_event(motion)
+	root.push_input(motion, true)
 	await process_frame
 	var button := InputEventMouseButton.new()
 	button.position = point
 	button.button_index = MOUSE_BUTTON_LEFT
 	button.pressed = true
-	Input.parse_input_event(button)
+	root.push_input(button, true)
 	await process_frame
 	if drag_by != Vector2.ZERO:
 		motion = InputEventMouseMotion.new()
 		motion.position = point + drag_by
 		motion.relative = drag_by
 		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
-		Input.parse_input_event(motion)
+		root.push_input(motion, true)
 		await process_frame
 	button = button.duplicate()
 	button.position = point + drag_by
 	button.pressed = false
-	Input.parse_input_event(button)
+	root.push_input(button, true)
 	await process_frame
 
 func press(key: Key, seconds := .03) -> void:
@@ -721,7 +733,7 @@ func measure_library(profiles: Profiles) -> void:
 	await process_frame
 	var ready_ms := (Time.get_ticks_usec() - started) / 1000.0
 	check(library._cards.size() >= 500 and library.find_children("*", "SubViewport", true, false).size() <= 7,
-		"500 cards share the static pose and a bounded number of live previews")
+		"500 cards share cached poses and a bounded number of live previews")
 	var pinned: Vector2 = library._slots[0].global_position
 	var begin := Time.get_ticks_usec()
 	for i in 90:

@@ -14,6 +14,7 @@ const Duel = preload("res://game/online/duel.gd")
 const FriendsClient = preload("res://game/online/friends_client.gd")
 
 const ERRORS := {
+	"evolution": "Для «Эволюции» обновите игру.",
 	"invalid_code": "Лобби с таким кодом недоступно.",
 	"waiting_timeout": "Время ожидания истекло.",
 	"loadout": "Состав бойца несовместим с сервером. Проверьте версию игры.",
@@ -118,12 +119,13 @@ func _ready() -> void:
 	_mode.add_item("Обычная дуэль")
 	_mode.add_item("Что выпало, тем и дерись · общий каталог")
 	_mode.add_item("Арсенал · 6 атак, парирование и рывки")
+	_mode.add_item("Эволюция · до трёх побед")
 	_mode.select(initial_mode)
 	_buttons.add_child(_mode)
 	_share.text = "Добавить мои слоты в раздачу этого матча"
-	_share.visible = _mode.selected == 1
+	_share.visible = _mode.selected in [1, 3]
 	_share.button_pressed = share_on_open
-	_mode.item_selected.connect(func(index: int): _share.visible = index == 1)
+	_mode.item_selected.connect(func(index: int): _share.visible = index in [1, 3])
 	_buttons.add_child(_share)
 	_buttons.add_child(UiStyle.button("Найти соперника", func(): _begin("queue"), true))
 	_buttons.add_child(UiStyle.button("Создать приватное лобби", func(): _begin("create")))
@@ -183,7 +185,7 @@ func _prepare_intent(kind: String, code: String) -> void:
 	var moves := []
 	for slot in 4:
 		var move := profiles.equipped(slot)
-		if _mode.selected == 1 and not _share.button_pressed and (kind != "join" or not join_on_open.is_empty()):
+		if _mode.selected in [1, 3] and not _share.button_pressed and (kind != "join" or not join_on_open.is_empty()):
 			moves.append("s%d" % slot)
 			continue
 		if move.is_empty():
@@ -199,7 +201,7 @@ func _prepare_intent(kind: String, code: String) -> void:
 			var id := Clips.digest(data)
 			_own_assets[id] = data
 			moves.append(id)
-	_intent = {"advanced": true, "share": _share.visible and _share.button_pressed, "mode": ["classic", "random", "trial"][_mode.selected], "t": kind, "v": int(Catalog.protocol), "hero": hero,
+	_intent = {"advanced": true, "evolution": true, "share": _share.visible and _share.button_pressed, "mode": ["classic", "random", "trial", "evolution"][_mode.selected], "t": kind, "v": int(Catalog.protocol), "hero": hero,
 		"hero_version": Catalog.hero_versions[hero], "moves": moves, "code": code}
 	if social != null:
 		social.attach_to(_intent)
@@ -225,6 +227,9 @@ func _message(msg: Dictionary) -> void:
 					else:
 						_back_to_lobby("Сервер ещё не поддерживает «Арсенал». Выберите обычную дуэль.")
 						return
+				if _intent.mode == "evolution" and not msg.get("evolution", false):
+					_back_to_lobby("Сервер ещё не поддерживает «Эволюцию».")
+					return
 				_net.send(_intent)
 			elif _phase == "fight" and _resume_until > 0:
 				_net.send({"t": "resume", "token": _token})
@@ -250,6 +255,9 @@ func _message(msg: Dictionary) -> void:
 				_rematch.text = "Принять реванш"
 		"declined":
 			_declined()
+		"options":
+			if _phase == "fight":
+				_duel.show_options(msg)
 		"deal":
 			if _phase == "fight":
 				for library: Dictionary in _clips:
@@ -277,11 +285,13 @@ func _message(msg: Dictionary) -> void:
 			if _duel != null and _phase == "fight":
 				_resume_until = 0
 				_duel.paused = true
+				arena.pause_falls(true)
 				_duel.network_note = "Соперник восстанавливает соединение…"
 		"resumed":
 			if _duel != null and _phase == "fight":
 				_resume_until = 0
 				_duel.paused = false
+				arena.pause_falls(false)
 		"result":
 			if _leave_until > 0:
 				_return_to_menu()
@@ -423,7 +433,7 @@ func _start_duel() -> void:
 	_duel.advanced = _intent.advanced
 	_duel.keys = profiles.profile.keys
 	_duel.hero = _players[_side].hero
-	if _intent.mode == "random":
+	if _intent.mode in ["random", "evolution"]:
 		for library: Dictionary in _clips:
 			_clips[0].merge(library)
 			_clips[1].merge(library)
@@ -432,6 +442,7 @@ func _start_duel() -> void:
 		_duel.names.append(Heroes.display_name(hero, Heroes.path_for(hero)))
 		_duel.slots.append(player.moves)
 	_duel.names[_side] += " · Вы"
+	_duel.pick.connect(func(message: Dictionary): _net.send(message))
 	_duel.action.connect(func(axis: int, slot: int, round_number: int):
 		_net.send({"t": "input", "axis": axis, "slot": slot, "round": round_number})
 	)
@@ -469,6 +480,7 @@ func _lost() -> void:
 			_resume_until = now + 12000
 		_retry_at = now + 650
 		_duel.paused = true
+		arena.pause_falls(true)
 	elif _phase in ["connecting", "waiting", "loading"]:
 		_back_to_lobby("Связь с игровым сервером потеряна. Попробуйте снова.")
 
@@ -514,6 +526,7 @@ func _result(winner: int, reason: String, opponent := "") -> void:
 		_friend_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		actions.add_child(_friend_status)
 		_update_result_friend()
+		arena.pause_falls(false)
 		_duel.show_result(title, description, actions)
 		if winner >= 0:
 			_duel.celebrate(winner, _victories[winner])

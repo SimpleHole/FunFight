@@ -83,6 +83,8 @@ func authenticate(login: String, password: String, create: bool) -> bool:
 	profile["slots"] = _validated_slots()
 	if not profile.has("victory"):
 		profile.victory = {}
+	if not profile.has("victories"):
+		profile.victories = [] if profile.victory.is_empty() else [profile.victory.duplicate()]
 	Controls.apply(profile.keys)
 	recover_imports()
 	error = ""
@@ -248,26 +250,36 @@ func save_shared(move: Dictionary, data: PackedByteArray) -> bool:
 	DirAccess.remove_absolute(path)
 	return false
 
-func set_victory(path := "", title := "", seconds := 0.0) -> bool:
+func assign_victory(id: String) -> bool:
 	var next := profile.duplicate(true)
-	var old: Dictionary = profile.get("victory", {})
 	next.victory = {}
-	if not path.is_empty():
-		if seconds <= 0 or not is_finite(seconds):
-			error = "Некорректная длительность победы."
+	if not id.is_empty():
+		for move: Dictionary in next.get("victories", []):
+			if move.id == id and FileAccess.file_exists(motion_path(move)):
+				next.victory = move
+				break
+		if next.victory.is_empty():
+			error = "Файл победной анимации не найден."
 			return false
-		next.victory = {"id": "victory_" + Crypto.new().generate_random_bytes(16).hex_encode(),
-			"kind": "victory", "name": title, "seconds": minf(5.0, seconds), "end": minf(5.0, seconds)}
-		if DirAccess.copy_absolute(path, motion_path(next.victory)) != OK:
-			error = "Не удалось сохранить победу."
-			return false
-	if not save(next):
-		if not next.victory.is_empty():
-			DirAccess.remove_absolute(motion_path(next.victory))
+	return save(next)
+
+func set_victory(path := "", title := "", seconds := 0.0) -> bool:
+	if path.is_empty():
+		return assign_victory("")
+	if seconds <= 0 or not is_finite(seconds):
+		error = "Некорректная длительность победы."
 		return false
-	if str(old.get("id", "")).begins_with("victory_") and str(old.id).is_valid_filename():
-		DirAccess.remove_absolute(motion_path(old))
-	return true
+	var next := profile.duplicate(true)
+	next.victory = {"id": "victory_" + Crypto.new().generate_random_bytes(16).hex_encode(),
+		"kind": "victory", "name": title, "seconds": minf(5.0, seconds), "end": minf(5.0, seconds)}
+	if DirAccess.copy_absolute(path, motion_path(next.victory)) != OK:
+		error = "Не удалось сохранить победу."
+		return false
+	next.victories.append(next.victory)
+	if save(next):
+		return true
+	DirAccess.remove_absolute(motion_path(next.victory))
+	return false
 
 func save_import(source: String, move_name: String, kind: String, animation: String) -> String:
 	if account.is_empty() or source.is_empty() or kind not in ["attack", "block"]:
