@@ -20,7 +20,7 @@ from websockets.exceptions import ConnectionClosed
 from combat import Bout, ROUND_TICKS, TICK_RATE
 from friends import Friends
 from move_exchange import MoveExchange, RequestError, serve_request
-from move_storage import CLIP_SIZE, valid_rotations
+from move_storage import CLIP_SIZE, DANCE_SIZE, valid_rotations
 
 LIMIT = 64
 CONNECTION_LIMIT_PER_IP = 12
@@ -29,7 +29,7 @@ WINS_TO_MATCH = 2
 PICK_TICKS = 15 * TICK_RATE
 ROUND_BREAK_TICKS = 2 * TICK_RATE
 ASSET_SIZE = CLIP_SIZE
-VICTORY_SIZE = 151 * 77 * 8 + 2
+VICTORY_SIZE = DANCE_SIZE
 DIGEST = re.compile(r"[a-f0-9]{64}")
 INVITE = re.compile(r"[A-F0-9]{8}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -54,6 +54,7 @@ class Player:
         self.share = False
         self.mode = "classic"
         self.victory_sent = False
+        self.dance_author = ""
         self.id = secrets.token_hex(16)
         self.peer = peer
         self.match = None
@@ -573,6 +574,8 @@ class Game:
         for side, fighter in enumerate(players):
             fighter.partner = None
             fighter.agreed = fighter.victory_sent = False
+            if not replay:
+                fighter.dance_author = ""
             fighter.mode = match.mode
             fighter.side = side
             fighter.match = match
@@ -629,6 +632,11 @@ class Game:
             data = raw[35:]
             if (len(data) == VICTORY_SIZE and 0 < int.from_bytes(data[:2], "little") <= 5000
                     and hashlib.sha256(data).digest() == raw[3:35] and valid_rotations(data[2:])):
+                if self.exchange:
+                    try:
+                        player.dance_author = self.exchange.dance_author(raw[3:35].hex())
+                    except sqlite3.Error:
+                        logging.warning("Dance attribution unavailable")
                 for p in match.players:
                     p.peer.enqueue(bytes([player.side]) + raw[3:])
             return True
@@ -715,6 +723,7 @@ class Game:
                     player.peer.enqueue(terminal)
                 opponent = match.players[1 - side].social_id
                 player.peer.send("result", winner=winner, reason=reason,
+                                 dance_author=match.players[winner].dance_author if reason == "fight" else "",
                                  opponent=opponent if terminal is not None and opponent != player.social_id else "")
         match.assets.clear()
         self.matches.remove(match)

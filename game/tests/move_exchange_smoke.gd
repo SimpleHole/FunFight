@@ -45,12 +45,42 @@ func run() -> void:
 		print(own._status.text)
 		return
 
+	if not await _until(func(): return not own._publication_busy, "refresh stats"):
+		return
+	_check(author.set_victory(fixture.path_join("fighter.glb"), "Танец", 3.0), "save dance")
+	var dance_id: String = author.profile.victory.id
+	var remote := dance_id.trim_prefix("victory_")
+	game._show_studio(false)
+	own = game._screen.get_child(-1) as Library
+	if not await _until(func(): return not own._publication_busy, "load dance"):
+		return
+	own._cards[dance_id].visibility.item_selected.emit(1)
+	if not await _until(func(): return own._published.has(remote), "publish dance"):
+		print(own._status.text)
+		return
 	game._move_source.stop()
 	game.profiles = reader
 	game._show_studio(false, true)
 	var foreign := game._screen.get_child(-1) as Library
 	if not await _until(func(): return foreign._page_data.has(id), "receive stored clip with author offline"):
 		print(foreign._status.text)
+		return
+	if not await _until(func(): return foreign._page_data.has(remote), "receive dance"):
+		return
+	var dance_card: Library.Card = foreign._cards[remote]
+	_check(foreign._take_for(dance_card.move).length() > 0, "preview dance")
+	dance_card.download.pressed.emit()
+	_check(reader.assign_victory("shared_" + remote), "equip downloaded dance")
+	_check(game._resolve_take(reader.profile.victory) != null, "decode saved dance")
+	dance_card.like.pressed.emit()
+	dance_card.favorite.pressed.emit()
+	if not await _until(func(): return dance_card.move.liked and dance_card.move.favorite, "like and favorite"):
+		return
+	foreign._creator_page(dance_card.move.creator)
+	if not await _until(func(): return foreign._banner.visible, "open creator page"):
+		return
+	foreign._follow.pressed.emit()
+	if not await _until(func(): return foreign._follow.text == "Отписаться" and foreign._page_data.has(id), "follow author"):
 		return
 	var card: Library.Card = foreign._cards[id]
 	_check(card.move.author == "Автор Ёж" and card.move.kind == "attack", "original nickname and move type")
@@ -80,6 +110,9 @@ func run() -> void:
 	own = game._screen.get_child(-1) as Library
 	if not await _until(func(): return own._published.has(id), "server remembers publication"):
 		return
+	own._cards[dance_id].visibility.item_selected.emit(0)
+	if not await _until(func(): return not own._publication_busy and not own._published.has(remote), "close dance"):
+		return
 	own._cards[id].visibility.item_selected.emit(0)
 	if not await _until(func(): return not own._published.has(id), "close publication"):
 		return
@@ -98,6 +131,8 @@ func run() -> void:
 	own = game._screen.get_child(-1) as Library
 	var local_id := "shared_" + id
 	_check(own._cards[local_id].visibility == null, "downloaded move has no publish action")
+	_check(own._cards["shared_" + remote].visibility == null and reopened.profile.victory.author == "Автор Ёж",
+		"dance credit and no republication after restart")
 	var downloaded := reopened.get_move(local_id)
 	_check(reopened.assign(local_id, 0), "assign downloaded move offline")
 	var take = game._resolve_take(downloaded)

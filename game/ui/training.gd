@@ -11,6 +11,7 @@ const Take = preload("res://game/motion/take.gd")
 
 var arena: Arena
 var combat := Combat.new()
+var _controls := Controls.new()
 var profiles: Profiles
 var resolve_take: Callable
 var paused := false
@@ -36,6 +37,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiStyle.shade(self, Vector2(0, 0), Vector2(0, .31), [Color("#111013ca"), Color(0, 0, 0, 0)], [0, 1])
 	UiStyle.shade(self, Vector2(0, .76), Vector2(0, 1), [Color(0, 0, 0, 0), Color("#101011cb")], [0, 1])
+	get_window().focus_exited.connect(_controls.reset)
 	combat.advanced = true
 	_meters.setup(self, profiles.profile.nickname, false, true)
 	_other.setup(self, TARGETS[1], true, false)
@@ -61,7 +63,10 @@ func _ready() -> void:
 	_build_pause()
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed(Controls.ACTIONS[6], false):
+	if event is InputEventMouseButton and get_viewport().gui_get_hovered_control() is BaseButton and event.pressed:
+		return
+	var index := _controls.resolve(event, profiles.profile.keys, true, true)
+	if index == Controls.PAUSE:
 		_toggle_pause()
 		get_viewport().set_input_as_handled()
 		return
@@ -69,7 +74,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if _ko > 0:
 		return
-	var cmd := Controls.command(event, true)
+	var cmd := Controls.command(index)
 	if cmd < 0:
 		return
 	get_viewport().set_input_as_handled()
@@ -164,7 +169,7 @@ func _physics_process(delta: float) -> void:
 		if _ko <= 0:
 			_reset_pair()
 		return
-	var axis := Input.get_axis(Controls.ACTIONS[1], Controls.ACTIONS[0])
+	var axis := float(_controls.axis(profiles.profile.keys))
 	var previous := combat.slot
 	combat.tick(delta, axis)
 	if combat.command in [9, 10]:
@@ -229,6 +234,7 @@ func _effect(slot: int) -> void:
 	arena.effects.action(int(_moves[slot].get("standard", slot)), arena.actor, _take != null)
 
 func _toggle_pause() -> void:
+	_controls.reset()
 	paused = not paused
 	arena.pause_falls(paused)
 	_pause_overlay.visible = paused

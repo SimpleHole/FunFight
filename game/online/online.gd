@@ -194,7 +194,9 @@ func _prepare_intent(kind: String, code: String) -> void:
 			moves.append("s%d" % int(move.standard))
 		else:
 			var take = resolve_take.call(move)
-			var data := Clips.encode(take, move, _bones)
+			var data := FileAccess.get_file_as_bytes(profiles.motion_path(move)) if move.has("checksum") else Clips.encode(take, move, _bones)
+			if move.has("checksum") and Clips.digest(data) != move.checksum:
+				data.clear()
 			if data.is_empty():
 				_back_to_lobby("Приём в слоте «%s» не удалось подготовить." % Profiles.SLOTS[slot])
 				return
@@ -296,7 +298,7 @@ func _message(msg: Dictionary) -> void:
 			if _leave_until > 0:
 				_return_to_menu()
 			elif _phase in ["loading", "fight"]:
-				_result(int(msg.winner), str(msg.reason), str(msg.get("opponent", "")))
+				_result(int(msg.winner), str(msg.reason), str(msg.get("opponent", "")), str(msg.get("dance_author", "")))
 		"left":
 			_return_to_menu()
 		"error":
@@ -316,7 +318,13 @@ func _prepare_match(msg: Dictionary) -> void:
 	_victories = [{}, {}]
 	var victory: Dictionary = profiles.profile.get("victory", {})
 	if not victory.is_empty() and FileAccess.file_exists(profiles.motion_path(victory)):
-		var packet := Clips.victory_packet(resolve_take.call(victory), victory, _bones)
+		var packet := PackedByteArray()
+		if victory.has("checksum"):
+			var body := FileAccess.get_file_as_bytes(profiles.motion_path(victory))
+			if Clips.valid_catalog(body, "victory") and Clips.digest(body) == victory.checksum:
+				packet = Clips.wrap_victory(body)
+		else:
+			packet = Clips.victory_packet(resolve_take.call(victory), victory, _bones)
 		if not packet.is_empty():
 			_net.send_binary(packet)
 	_ready_sent = false
@@ -484,7 +492,7 @@ func _lost() -> void:
 	elif _phase in ["connecting", "waiting", "loading"]:
 		_back_to_lobby("Связь с игровым сервером потеряна. Попробуйте снова.")
 
-func _result(winner: int, reason: String, opponent := "") -> void:
+func _result(winner: int, reason: String, opponent := "", dance_author := "") -> void:
 	_phase = "result"
 	if reason != "fight":
 		_net.stop()
@@ -507,6 +515,8 @@ func _result(winner: int, reason: String, opponent := "") -> void:
 		title = "Победа" if winner == _side else "Поражение"
 	if reason == "fight" and _duel != null:
 		description = _duel.result_details()
+		if winner in [0, 1] and _victories[winner].has("take") and not dance_author.is_empty():
+			description += "\nАвтор победного танца · " + dance_author
 	if _duel != null:
 		var actions := UiStyle.column(6)
 		var buttons := UiStyle.row(8)

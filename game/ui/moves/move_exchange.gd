@@ -1,5 +1,7 @@
 extends Node
 
+signal completed(result: Dictionary)
+
 const Clips = preload("res://game/online/clips.gd")
 const SERVER := "wss://parlingmap.ru:8443/play"
 const ERRORS := {
@@ -46,9 +48,9 @@ func request(payload: Dictionary, reply: Callable) -> void:
 		return
 	payload.key = key
 	_peer = WebSocketPeer.new()
-	_peer.inbound_buffer_size = 64 * 1024
+	_peer.inbound_buffer_size = 128 * 1024
 	_peer.outbound_buffer_size = 4096
-	_peer.max_queued_packets = 8
+	_peer.max_queued_packets = 32
 	var endpoint := address()
 	if endpoint.is_empty() or _peer.connect_to_url(endpoint) != OK:
 		_peer = null
@@ -82,7 +84,7 @@ func _process(_delta: float) -> void:
 	while _peer.get_available_packet_count() > 0:
 		var raw := _peer.get_packet()
 		if not _peer.was_string_packet():
-			if not _asset or raw.is_empty() or raw.size() > 4096 or _data.size() + raw.size() > Clips.BYTES:
+			if not _asset or raw.is_empty() or raw.size() > 4096 or _data.size() + raw.size() > Clips.DANCE_BYTES:
 				_finish({"error": "asset"})
 				return
 			_data.append_array(raw)
@@ -108,3 +110,11 @@ static func message(result: Dictionary) -> String:
 
 func downloaded_bytes() -> int:
 	return _data.size()
+
+# One-shot requests live under the persistent source. Godot disconnects closed screens.
+func submit(payload: Dictionary) -> void:
+	request(payload, _submitted)
+
+func _submitted(result: Dictionary) -> void:
+	completed.emit(result)
+	queue_free()

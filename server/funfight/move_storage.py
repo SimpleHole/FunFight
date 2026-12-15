@@ -9,6 +9,7 @@ from struct import iter_unpack, unpack_from
 from websockets.exceptions import ConnectionClosed
 
 CLIP_SIZE = 31 * 77 * 8
+DANCE_SIZE = 151 * 77 * 8 + 2
 CHUNK_SIZE = 4096
 
 
@@ -125,16 +126,16 @@ class MoveRelay:
                 del self.active[move_id]
             finished.set()
 
-    async def _stream(self, source, move_id, digest, deliver=None):
+    async def _stream(self, source, move_id, digest, deliver=None, size=CLIP_SIZE):
         try:
             async with asyncio.timeout(12), source.lock, self.operations:
                 checksum = hashlib.sha256()
                 data = bytearray()
-                for offset in range(0, CLIP_SIZE, CHUNK_SIZE):
+                for offset in range(0, size, CHUNK_SIZE):
                     chunk = await source.block(move_id, digest, offset)
-                    if len(chunk) != min(CHUNK_SIZE, CLIP_SIZE - offset):
+                    if len(chunk) != min(CHUNK_SIZE, size - offset):
                         raise RelayError("asset")
-                    if deliver is None and not valid_rotations(chunk):
+                    if size == CLIP_SIZE and deliver is None and not valid_rotations(chunk):
                         raise RelayError("asset")
                     checksum.update(chunk)
                     data.extend(chunk)
@@ -142,13 +143,16 @@ class MoveRelay:
                         await asyncio.wait_for(deliver(chunk), 2)
                 if checksum.hexdigest() != digest:
                     raise RelayError("asset")
+                if size == DANCE_SIZE and not (0 < unpack_from("<H", data)[0] <= 5000
+                                               and valid_rotations(data[2:])):
+                    raise RelayError("asset")
                 return bytes(data)
         except TimeoutError:
             raise RelayError("busy") from None
 
-    async def validate(self, author, move_id, digest):
+    async def validate(self, author, move_id, digest, size=CLIP_SIZE):
         with self.reserve(author, move_id) as source:
-            return await self._stream(source, move_id, digest)
+            return await self._stream(source, move_id, digest, size=size)
 
     async def drain(self, move_id):
         transfers = tuple(self.active.get(move_id, ()))

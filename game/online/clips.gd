@@ -63,17 +63,34 @@ static func victory_packet(take: Take, move: Dictionary, bones: PackedStringArra
 	var body := PackedByteArray([0, 0])
 	body.encode_u16(0, clampi(roundi(take.length() * 1000), 1, 5000))
 	body.append_array(data)
+	return wrap_victory(body)
+
+static func wrap_victory(body: PackedByteArray) -> PackedByteArray:
 	var packet := "WIN".to_ascii_buffer()
 	packet.append_array(digest(body).hex_decode())
 	packet.append_array(body)
 	return packet
 
-static func decode(data: PackedByteArray, bones: PackedStringArray, frames := FRAMES) -> Take:
+static func catalog_size(kind: String) -> int:
+	return DANCE_BYTES if kind == "victory" else BYTES
+
+static func valid_catalog(data: PackedByteArray, kind: String) -> bool:
+	if kind == "victory":
+		return data.size() == DANCE_BYTES and data.decode_u16(0) in range(1, 5001) and valid_binary(data.slice(2), DANCE_FRAMES)
+	return valid_binary(data)
+
+static func catalog_take(data: PackedByteArray, bones: PackedStringArray) -> Take:
+	if data.size() == DANCE_BYTES:
+		var ms := data.decode_u16(0)
+		return decode(data.slice(2), bones, DANCE_FRAMES, ms * .001) if ms > 0 and ms <= 5000 else null
+	return decode(data, bones)
+
+static func decode(data: PackedByteArray, bones: PackedStringArray, frames := FRAMES, seconds := 1.0) -> Take:
 	if data.size() != frames * BONES * 8 or bones.size() != BONES:
 		return null
 	var take := Take.new()
 	take.clip = Animation.new()
-	take.clip.length = 1.0
+	take.clip.length = seconds
 	var offset := 0
 	for bone in bones:
 		var track := take.clip.add_track(Animation.TYPE_ROTATION_3D)
@@ -84,14 +101,14 @@ static func decode(data: PackedByteArray, bones: PackedStringArray, frames := FR
 				data.decode_s16(offset + 4) / SCALE, data.decode_s16(offset + 6) / SCALE)
 			if absf(rotation.length_squared() - 1.0) > .0005:
 				return null
-			take.clip.rotation_track_insert_key(track, float(frame) / (frames - 1), rotation.normalized())
+			take.clip.rotation_track_insert_key(track, seconds * float(frame) / (frames - 1), rotation.normalized())
 			offset += 8
 	return take
 
-static func valid_binary(data: PackedByteArray) -> bool:
-	if data.size() != BYTES:
+static func valid_binary(data: PackedByteArray, frames := FRAMES) -> bool:
+	if data.size() != frames * BONES * 8:
 		return false
-	for offset in range(0, BYTES, 8):
+	for offset in range(0, data.size(), 8):
 		var x := data.decode_s16(offset)
 		var y := data.decode_s16(offset + 2)
 		var z := data.decode_s16(offset + 4)
@@ -106,14 +123,14 @@ static func cached(id: String, bones: PackedStringArray, directory := CACHE) -> 
 		return null
 	return load_verified(directory.path_join(id + ".bin"), id, bones)
 
-static func load_verified(path: String, id: String, bones: PackedStringArray) -> Take:
+static func load_verified(path: String, id: String, bones: PackedStringArray, kind := "") -> Take:
 	if not FileAccess.file_exists(path):
 		return null
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() != BYTES:
+	if file == null or file.get_length() != catalog_size(kind):
 		return null
-	var data := file.get_buffer(BYTES)
-	return decode(data, bones) if digest(data) == id else null
+	var data := file.get_buffer(catalog_size(kind))
+	return catalog_take(data, bones) if digest(data) == id else null
 
 static func store(id: String, data: PackedByteArray, directory := CACHE) -> void:
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:

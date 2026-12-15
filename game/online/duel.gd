@@ -22,6 +22,7 @@ var _meters: Array[Meters] = []
 var _tips: Label
 var mode := "classic"
 var keys: Array = []
+var _controls := Controls.new()
 var hero := ""
 var _hand: HBoxContainer
 var _celebration := {}
@@ -60,6 +61,7 @@ var _marker_filled := [
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiStyle.shade(self, Vector2.ZERO, Vector2(0, .32), [Color("#111013dc"), Color.TRANSPARENT], [0, 1])
+	get_window().focus_exited.connect(_controls.reset)
 	_goal = 3 if mode == "evolution" else 2
 	_build_health(0)
 	_build_health(1)
@@ -99,6 +101,7 @@ func receive(message: Dictionary) -> void:
 	var new_round: bool = _last.is_empty() or message["round"] != _last["round"]
 	_previous = message if new_round or int(message.tick) - int(_last.tick) > 6 else _last
 	if new_round:
+		_controls.reset()
 		arena.clear_falls()
 		_clear_options()
 		if mode in ["random", "evolution"] and int(message.tick) < 0:
@@ -238,7 +241,7 @@ func set_connection(text: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _can_play():
 		return
-	var cmd := Controls.command(event, advanced)
+	var cmd := Controls.command(_controls.resolve(event, keys, advanced, false))
 	if cmd < 0 or _slot >= 0:
 		return
 	var base := int(Combat.Rules.DATA.techniques[cmd].slot)
@@ -252,10 +255,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(_delta: float) -> void:
 	if not _can_play():
+		_controls.reset()
 		_slot = -1
 		return
 	var now := Time.get_ticks_msec()
-	var axis := int(Input.get_axis(Controls.ACTIONS[1], Controls.ACTIONS[0]))
+	var axis := _controls.axis(keys)
 	if now >= _send_after and (axis != _axis or _slot >= 0 or now >= _keepalive):
 		_axis = axis
 		action.emit(axis, _slot, int(_last["round"]))

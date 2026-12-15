@@ -241,3 +241,45 @@ class ExchangeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.receive_clip(viewer), (clip(3), {"done": True}))
         finally:
             await viewer.close()
+
+    async def test_community_and_victory(self):
+        dance = pack("<H", 3400) + clip(1)[:8] * (151 * 77)
+        item = dict(self.metadata(7, data=dance), kind="victory", size=len(dance))
+        normal = self.metadata(8)
+        await self.host(AUTHOR, {item["id"]: dance, normal["id"]: clip(8)})
+        for move in [item, normal]:
+            self.assertTrue((await self.command(AUTHOR, "publish", **move))["published"])
+        owner = self.exchange.author_id(AUTHOR)
+        self.assertEqual(self.exchange.dance_author(item["checksum"]), item["author"])
+        self.assertEqual(len((await self.page())["moves"]), 1)
+        asset = dict(id=item["id"], checksum=item["checksum"])
+        self.assertIn("error", await self.command(READER, "download", **asset))
+        body, done = await self.receive_clip(await self.open(READER, "asset", community=True, **asset))
+        self.assertEqual(body, dance)
+        asset["receipt"] = done["receipt"]
+        self.assertIn("error", await self.command(OTHER, "download", **asset))
+
+        async def feed(name):
+            return (await self.command(READER, "page", community=True, kind="", feed=name))["moves"]
+        self.assertEqual((await feed("new"))[0]["downloads"], 0)
+        self.assertEqual(await feed("following"), [])
+        await self.command(READER, "follow", id=owner)
+        self.assertEqual(len(await feed("following")), 2)
+        await self.command(READER, "favorite", **asset)
+        self.assertEqual(len(await feed("favorites")), 1)
+        self.assertIn("error", await self.command(AUTHOR, "like", **asset))
+        for _ in range(2):
+            for action in ("like", "download"):
+                await self.command(READER, action, **asset)
+        self.assertEqual((await feed("week"))[0]["week"], 2)
+        with patch("move_exchange.time.time", return_value=2100000000):
+            self.assertEqual((await feed("week"))[0]["week"], 0)
+            top = (await feed("all"))[0]
+            self.assertEqual((top["id"], top["likes"], top["downloads"]), (item["id"], 1, 1))
+        info = (await self.command(READER, "page", kind="victory", creator=owner))["creator"]
+        self.assertEqual((info["likes"], info["downloads"], info["followers"]), (1, 1, 1))
+        await self.command(READER, "like", enabled=False, **asset)
+        self.assertEqual((await feed("favorites"))[0]["likes"], 0)
+        await self.command(AUTHOR, "close", id=item["id"])
+        self.assertEqual(await feed("favorites"), [])
+        self.assertIn("error", await self.command(OTHER, "publish", **dict(item, id="a"*32)))

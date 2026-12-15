@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import hmac
+import secrets
 import json
 from pathlib import Path
 import re
@@ -12,7 +14,7 @@ import unicodedata
 
 from websockets.exceptions import ConnectionClosed
 
-from move_storage import RelayError, CHUNK_SIZE, CLIP_SIZE, MoveRelay, valid_rotations, RelayError
+from move_storage import RelayError, CHUNK_SIZE, CLIP_SIZE, MoveRelay, valid_rotations, DANCE_SIZE
 
 PAGE_SIZE = 10
 DISK_RESERVE = 512 * 1024**2
@@ -46,6 +48,7 @@ def identifier(value, pattern):
 class MoveExchange:
     def __init__(self, database):
         self.relay = MoveRelay()
+        self.receipt_key = secrets.token_bytes(32)
         self.path = Path(database)
         self.busy = set()
         self._check_disk()
@@ -63,6 +66,11 @@ class MoveExchange:
               checksum TEXT NOT NULL UNIQUE
             );
             CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS reactions (
+                player TEXT, action TEXT, target TEXT, created INTEGER NOT NULL,
+                PRIMARY KEY(player, action, target)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS by_target ON reactions(target, action, created);
             CREATE INDEX IF NOT EXISTS moves_page ON shared_moves(published_at DESC, id DESC)
               WHERE status = 'public';
             CREATE INDEX IF NOT EXISTS moves_kind_page ON shared_moves(kind, published_at DESC, id DESC)
@@ -81,15 +89,80 @@ class MoveExchange:
     def author_id(token):
         return hashlib.sha256(bytes.fromhex(identifier(token, DIGEST))).hexdigest()
 
+    def receipt(self, player, move_id, checksum):
+        # A preview can be saved later, but a listing alone cannot confirm a download.
+        return hmac.digest(self.receipt_key, (player + move_id + checksum).encode(), "sha256").hex()
+
+    def react(self, player, action, request):
+        target = identifier(request.get("id"), DIGEST if action == "follow" else ID)
+        enabled = request.get("enabled", True)
+        if type(enabled) is not bool or (action == "download" and not enabled):
+            raise RequestError("invalid")
+        if enabled:
+            field = "author_id" if action == "follow" else "id"
+            row = self.db.execute(f"""SELECT author_id, checksum FROM shared_moves
+                WHERE {field}=? AND status='public' LIMIT 1""", (target,)).fetchone()
+            if not row or row["author_id"] == player:
+                raise RequestError("missing")
+            if action == "download":
+                receipt = identifier(request.get("receipt"), DIGEST)
+                if not hmac.compare_digest(receipt, self.receipt(player, target, row["checksum"])):
+                    raise RequestError("asset")
+            self._check_disk()
+        with self.db:
+            if enabled:
+                self.db.execute("INSERT OR IGNORE INTO reactions VALUES (?,?,?,?)",
+                                (player, action, target, int(time.time())))
+            else:
+                self.db.execute("DELETE FROM reactions WHERE player=? AND action=? AND target=?",
+                                (player, action, target))
+        return {"enabled": enabled}
+
+    def creator(self, player, owner):
+        row = self.db.execute("""SELECT author FROM shared_moves WHERE author_id=? AND status='public'
+            ORDER BY published_at DESC LIMIT 1""", (owner,)).fetchone()
+        if not row:
+            return {}
+        result = dict(self.db.execute("""SELECT count(*) AS publications,
+            coalesce(sum(likes),0) AS likes, coalesce(sum(downloads),0) AS downloads
+            FROM (SELECT m.id, count(*) FILTER(WHERE action='like') AS likes,
+                count(*) FILTER(WHERE action='download') AS downloads
+                FROM shared_moves m LEFT JOIN reactions ON target=m.id
+                WHERE author_id=? AND status='public' GROUP BY m.id)""", (owner,)).fetchone())
+        followers, following = self.db.execute("""SELECT count(*), max(player=?)
+            FROM reactions WHERE target=? AND action='follow'""", (player, owner)).fetchone()
+        return dict(result, name=row[0], followers=followers, following=bool(following))
+
+    def dance_author(self, digest):
+        row = self.db.execute("SELECT author FROM shared_moves WHERE checksum=? AND kind='victory'",
+                              (digest,)).fetchone()
+        return row[0] if row else ""
+
     def page(self, author, request):
         query = text_field(request.get("q", ""), 64, False).casefold()
         kind = request.get("kind")
         direction = request.get("direction", "next")
-        if kind not in ("", "attack", "block") or direction not in ("next", "previous"):
+        if kind not in ("", "attack", "block", "victory") or direction not in ("next", "previous"):
             raise RequestError("invalid")
         cursor = request.get("cursor", "")
         conditions = ["m.status = 'public'", "m.author_id <> ?"]
         args = [author]
+        feed = request.get("feed", "new")
+        if feed not in ("new", "week", "all", "following", "favorites"):
+            raise RequestError("invalid")
+        owner = request.get("creator", "")
+        meta = {}
+        if owner:
+            identifier(owner, DIGEST)
+            conditions.append("m.author_id=?")
+            args.append(owner)
+            meta["creator"] = self.creator(author, owner)
+        if feed in ("following", "favorites"):
+            field, action = ("author_id", "follow") if feed == "following" else ("id", "favorite")
+            conditions.append(f"m.{field} IN (SELECT target FROM reactions WHERE player=? AND action=?)")
+            args.extend((author, action))
+        if not request.get("community") and not kind:
+            conditions.append("m.kind!='victory'")
         if kind:
             conditions.append("m.kind = ?")
             args.append(kind)
@@ -102,37 +175,59 @@ class MoveExchange:
                                       WHERE instr(name, ?) OR instr(author, ?))""")
                 args.extend((query, query))
         where = " AND ".join(conditions)
+        rank = {"week": "week", "all": "likes+downloads"}.get(feed, "published_at")
+        backwards = bool(cursor) and direction == "previous"
+        order = "ASC" if backwards else "DESC"
+        recent = rank == "published_at"
         seek = ""
-        seek_args = []
-        backwards = direction == "previous"
         if cursor != "":
             if not isinstance(cursor, str) or (match := CURSOR.fullmatch(cursor)) is None:
                 raise RequestError("invalid")
-            seek = f" AND (m.published_at, m.id) {'>' if backwards else '<'} (?, ?)"
-            seek_args = [int(match[1]), match[2]]
-        order = "ASC" if backwards else "DESC"
-        rows = self.db.execute(f"""
-            SELECT m.id, m.name, m.kind, m.author, m.size, m.checksum, m.author_id, m.published_at, EXISTS(SELECT 1 FROM clips WHERE id=m.id) AS stored
-            FROM shared_moves m WHERE {where}{seek}
-            ORDER BY m.published_at {order}, m.id {order} LIMIT ?
-        """, (*args, *seek_args, PAGE_SIZE)).fetchall()
-        if backwards:
-            rows.reverse()
+            comparison = ">" if backwards else "<"
+            if recent:
+                where += f" AND (m.published_at,m.id) {comparison} (?,?)"
+            else:
+                seek = f"WHERE (score,id) {comparison} (?,?)"
+            args.extend((int(match[1]), match[2]))
+        # Newest-first feeds only need reaction counts for the visible page.
+        candidates = f"SELECT m.id,m.published_at FROM shared_moves m WHERE {where}"
+        if recent:
+            candidates += f" ORDER BY m.published_at {order},m.id {order} LIMIT {PAGE_SIZE + 1}"
+        sql = f"""WITH stats AS (
+            SELECT m.id, m.published_at,
+                count(*) FILTER(WHERE action='like') likes,
+                count(*) FILTER(WHERE action='download') downloads,
+                count(*) FILTER(WHERE action IN ('like','download') AND created>=?) week,
+                max(action='like' AND player=?) liked,
+                max(action='favorite' AND player=?) favorite
+            FROM ({candidates}) m LEFT JOIN reactions ON target=m.id
+            GROUP BY m.id
+        ), ranked AS (SELECT *, {rank} score FROM stats)
+        SELECT * FROM ranked {seek} ORDER BY score {order}, id {order} LIMIT ?"""
+        rows = self.db.execute(sql, (int(time.time()) - 604800, author, author, *args, PAGE_SIZE + 1)).fetchall()
         if not rows and cursor:
             return self.page(author, {**request, "cursor": "", "direction": "next"}) | {"reset": True}
-        if not rows:
-            return {"moves": [], "previous": "", "next": ""}
-        links = {}
-        for name, cmp, edge in (("previous", ">", rows[0]), ("next", "<", rows[-1])):
-            stamp, move_id = edge["published_at"], edge["id"]
-            exists = self.db.execute(
-                f"SELECT 1 FROM shared_moves m WHERE {where} AND (m.published_at, m.id) {cmp} (?, ?) LIMIT 1",
-                (*args, stamp, move_id)).fetchone()
-            links[name] = f"{stamp}:{move_id}" if exists else ""
-        return {"moves": [
-            dict(id=row["id"], name=row["name"], kind=row["kind"], author=row["author"],
-                 size=row["size"], checksum=row["checksum"], online=bool(row["stored"]) or row["author_id"] in self.relay.sources)
-            for row in rows], **links}
+        page = rows[:PAGE_SIZE]
+        if backwards:
+            page.reverse()
+        more = len(rows) > PAGE_SIZE
+        has_previous, has_next = (more, True) if backwards else (bool(cursor), more)
+        moves = []
+        for stat in page:
+            row = self.db.execute("""SELECT id,name,kind,author,size,checksum,author_id AS creator,
+                EXISTS(SELECT 1 FROM clips WHERE id=m.id) AS stored FROM shared_moves m WHERE id=?""",
+                                  (stat["id"],)).fetchone()
+            item = dict(row)
+            item["online"] = bool(item.pop("stored")) or item["creator"] in self.relay.sources
+            item.update(likes=stat["likes"], downloads=stat["downloads"], week=stat["week"],
+                        liked=bool(stat["liked"]), favorite=bool(stat["favorite"]))
+            moves.append(item)
+
+        def link(row):
+            return f"{row['score']}:{row['id']}"
+
+        return dict(meta, moves=moves, previous=link(page[0]) if has_previous else "",
+                    next=link(page[-1]) if has_next else "")
 
     def draw(self, kind):
         rows = self.db.execute("""SELECT checksum, data FROM shared_moves JOIN clips USING(id)
@@ -156,18 +251,19 @@ class MoveExchange:
         nickname = text_field(request.get("author"), 32)
         kind = request.get("kind")
         checksum = identifier(request.get("checksum"), DIGEST)
-        if kind not in ("attack", "block") or request.get("size") != CLIP_SIZE:
+        size = DANCE_SIZE if kind == "victory" else CLIP_SIZE
+        if kind not in ("attack", "block", "victory") or request.get("size") != size:
             raise RequestError("invalid")
         if row is not None and row["checksum"] != checksum:
             raise RequestError("changed")
         if row is not None and row["status"] == "public":
             if not self.db.execute("SELECT 1 FROM clips WHERE id=?", (move_id,)).fetchone():
-                data = await self.relay.validate(author, move_id, checksum)
+                data = await self.relay.validate(author, move_id, checksum, size)
                 with self.db:
                     self.db.execute("INSERT OR IGNORE INTO clips VALUES (?,?)", (move_id, data))
             return {"published": True}
         self._check_publication_limits(author, checksum, row)
-        data = await self.relay.validate(author, move_id, checksum)
+        data = await self.relay.validate(author, move_id, checksum, size)
         self._check_disk()
         with self.db:
             # Another author can finish publishing the same content while we stream it.
@@ -177,7 +273,7 @@ class MoveExchange:
                 insert = self.db.execute("""INSERT INTO shared_moves
                     (name, kind, author, published_at, id, author_id, status, size, checksum)
                     VALUES (?, ?, ?, ?, ?, ?, 'public', ?, ?)""",
-                                         (*values, move_id, author, CLIP_SIZE, checksum))
+                                         (*values, move_id, author, size, checksum))
                 row_id = insert.lastrowid
             else:
                 self.db.execute("""UPDATE shared_moves SET name = ?, kind = ?, author = ?,
@@ -208,13 +304,13 @@ class MoveExchange:
         return {"published": False}
 
     async def backfill(self, author):
-        rows = self.db.execute("""SELECT id, checksum FROM shared_moves
+        rows = self.db.execute("""SELECT id, checksum, size FROM shared_moves
             WHERE status='public' AND author_id=? AND id NOT IN (SELECT id FROM clips)""",
                                (author,)).fetchall()
-        for move_id, checksum in rows:
+        for move_id, checksum, size in rows:
             try:
                 self._check_disk()
-                data = await self.relay.validate(author, move_id, checksum)
+                data = await self.relay.validate(author, move_id, checksum, size)
                 with self.db:
                     self.db.execute("""INSERT OR IGNORE INTO clips SELECT id, ? FROM shared_moves
                         WHERE id=? AND status='public' AND checksum=?""", (data, move_id, checksum))
@@ -231,6 +327,14 @@ class MoveExchange:
             return None
         if action == "page":
             return self.page(author, request)
+        if action in ("like", "follow", "favorite", "download"):
+            return self.react(author, action, request)
+        if action == "own" and request.get("community"):
+            stats = {row[0]: list(row[1:]) for row in self.db.execute("""
+                SELECT m.id, count(*) FILTER(WHERE action='like'), count(*) FILTER(WHERE action='download')
+                FROM shared_moves m LEFT JOIN reactions ON target=m.id
+                WHERE author_id=? AND status='public' GROUP BY m.id""", (author,))}
+            return {"ids": list(stats), "stats": stats, "creator": self.creator(author, author)}
         if action == "own":
             return {"ids": [row[0] for row in self.db.execute(
                 "SELECT id FROM shared_moves WHERE author_id = ? AND status = 'public'", (author,))]}
@@ -239,16 +343,21 @@ class MoveExchange:
             row = self._record(move_id)
             if row is None or row["status"] != "public" or row["checksum"] != request.get("checksum"):
                 raise RequestError("missing")
+            done = {"done": True}
+            if request.get("community"):
+                done["receipt"] = self.receipt(author, move_id, row["checksum"])
             stored = self.db.execute("SELECT data FROM clips WHERE id=?", (move_id,)).fetchone()
             if stored:
                 data = stored[0]
-                if len(data) != CLIP_SIZE or hashlib.sha256(data).hexdigest() != row["checksum"]:
+                if len(data) != row["size"] or hashlib.sha256(data).hexdigest() != row["checksum"]:
                     raise RequestError("asset")
-                for offset in range(0, CLIP_SIZE, CHUNK_SIZE):
+                for offset in range(0, len(data), CHUNK_SIZE):
                     await asyncio.wait_for(socket.send(data[offset:offset + CHUNK_SIZE]), 2)
-                return {"done": True}
+                return done
+            if row["kind"] == "victory":
+                raise RequestError("offline")
             if await self.relay.deliver(socket, row["author_id"], move_id, row["checksum"]):
-                return {"done": True}
+                return done
             return None
         if action not in ("publish", "close"):
             raise RequestError("invalid")

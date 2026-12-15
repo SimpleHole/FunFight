@@ -144,6 +144,9 @@ func _move_details(move: Dictionary) -> Dictionary:
 func get_move(id: String) -> Dictionary:
 	if id.is_empty():
 		return {}
+	for dance: Dictionary in profile.get("victories", []):
+		if dance.id == id:
+			return dance.duplicate()
 	for move: Dictionary in STANDARD + profile.get("moves", []):
 		if move.id == id:
 			return _move_details(move)
@@ -205,9 +208,9 @@ func has_shared(remote_id: String, checksum: String) -> bool:
 		return false
 	var path := motion_path(move)
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() != Clips.BYTES:
+	if file == null or file.get_length() != Clips.catalog_size(move.kind):
 		return false
-	return Clips.digest(file.get_buffer(Clips.BYTES)) == checksum
+	return Clips.digest(file.get_buffer(file.get_length())) == checksum
 
 func save_shared(move: Dictionary, data: PackedByteArray) -> bool:
 	error = "Не удалось сохранить приём в коллекцию."
@@ -215,13 +218,16 @@ func save_shared(move: Dictionary, data: PackedByteArray) -> bool:
 	var checksum := str(move.get("checksum", ""))
 	if account.is_empty() or not Clips.is_digest(remote_id + remote_id) \
 			or not move.get("name") is String or not move.get("author") is String \
-			or move.get("kind") not in ["attack", "block"] \
-			or not Clips.is_digest(checksum) or not Clips.valid_binary(data) or Clips.digest(data) != checksum:
+			or move.get("kind") not in ["attack", "block", "victory"] \
+			or not Clips.is_digest(checksum) or not Clips.valid_catalog(data, move.kind) or Clips.digest(data) != checksum:
 		return false
 	var record := {
 		"id": "shared_" + remote_id, "name": move.name, "kind": move.kind, "author": move.author,
 		"checksum": checksum, "created": Time.get_datetime_string_from_system(),
 	}
+	if move.kind == "victory":
+		record.seconds = data.decode_u16(0) * .001
+		record.end = record.seconds
 	var path := motion_path(record)
 	if has_shared(remote_id, checksum):
 		error = ""
@@ -240,11 +246,12 @@ func save_shared(move: Dictionary, data: PackedByteArray) -> bool:
 		DirAccess.remove_absolute(staging)
 		return false
 	var next := profile.duplicate(true)
-	for i in next.moves.size():
-		if next.moves[i].id == record.id:
-			next.moves[i] = record
+	var collection: Array = next.victories if move.kind == "victory" else next.moves
+	for i in collection.size():
+		if collection[i].id == record.id:
+			collection[i] = record
 			return save(next)
-	next.moves.append(record)
+	collection.append(record)
 	if save(next):
 		return true
 	DirAccess.remove_absolute(path)

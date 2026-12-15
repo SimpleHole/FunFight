@@ -158,13 +158,13 @@ func _send_block(message: Dictionary) -> bool:
 	var offset := int(message.get("offset", -1))
 	var sequence := int(message.get("sequence", -1))
 	if not Clips.is_digest(id + id) or not Clips.is_digest(checksum) or offset < 0 \
-			or offset >= Clips.BYTES or offset % CHUNK_SIZE != 0 or sequence < 0 or sequence > 0xffffffff:
+			or offset >= Clips.DANCE_BYTES or offset % CHUNK_SIZE != 0 or sequence < 0 or sequence > 0xffffffff:
 		return false
 	var packet := PackedByteArray()
 	packet.resize(4)
 	packet.encode_u32(0, sequence)
 	var file := FileAccess.open(_path(id, checksum), FileAccess.READ)
-	if file and file.get_length() == Clips.BYTES:
+	if file and file.get_length() in [Clips.BYTES, Clips.DANCE_BYTES] and offset < file.get_length():
 		file.seek(offset)
-		packet.append_array(file.get_buffer(mini(CHUNK_SIZE, Clips.BYTES - offset)))
+		packet.append_array(file.get_buffer(mini(CHUNK_SIZE, file.get_length() - offset)))
 	return _peer.send(packet) == OK

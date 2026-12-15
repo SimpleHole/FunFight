@@ -143,26 +143,21 @@ func _build_controls() -> void:
 	var section := _section(2)
 	var groups := UiStyle.row(16)
 	section.add_child(groups)
-	var movement := _control_group(groups, "Перемещение", 1, range(0, 2))
-	movement.custom_minimum_size.x = 196
-	var divider := VSeparator.new()
-	divider.add_theme_stylebox_override("separator", UiStyle.box(UiStyle.LINE))
-	groups.add_child(divider)
-	_control_group(groups, "Приёмы", 2, range(2, 6))
+	key_buttons.resize(Controls.LABELS.size())
+	_control_group(groups, "Движение", 1, [0, 1, 12, 13, 6])
+	_control_group(groups, "Атаки", 1, [2, 3, 7, 8, 9, 10])
+	_control_group(groups, "Защита", 1, [4, 5, 11])
 	var footer := UiStyle.row(10)
 	section.add_child(footer)
 	var reset := UiStyle.button("↶  Сбросить клавиши", func(): reset_bindings.emit())
 	reset.custom_minimum_size.y = 26
 	reset.add_theme_font_size_override("font_size", 13)
 	footer.add_child(reset)
-	key_status = UiStyle.title("Выберите клавишу для изменения.", 13, UiStyle.MUTED)
+	key_status = UiStyle.title("Нажмите кнопку или удерживайте первую и нажмите вторую.", 13, UiStyle.MUTED)
 	key_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	key_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	key_status.size_flags_horizontal = SIZE_EXPAND_FILL
 	footer.add_child(key_status)
-	var pause := _binding_row(Controls.LABELS.size() - 1)
-	pause.size_flags_horizontal = SIZE_SHRINK_END
-	footer.add_child(pause)
 
 func _control_group(parent: HBoxContainer, title: String, columns: int, indices: Array) -> VBoxContainer:
 	var group := UiStyle.column(4)
@@ -187,11 +182,12 @@ func _binding_row(index: int) -> HBoxContainer:
 	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(caption)
 	var key := UiStyle.button("", func(): binding_requested.emit(index))
-	key.custom_minimum_size = Vector2(48, 24)
+	key.custom_minimum_size = Vector2(102, 30)
+	key.clip_text = true
 	key.add_theme_font_size_override("font_size", 12)
 	key.accessibility_name = Controls.LABELS[index]
 	row.add_child(key)
-	key_buttons.append(key)
+	key_buttons[index] = key
 	return row
 
 func _section(index: int) -> VBoxContainer:

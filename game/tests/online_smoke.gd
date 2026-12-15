@@ -10,6 +10,7 @@ const Heroes = preload("res://game/data/hero_models.gd")
 var _failed := false
 var _fixture := ""
 var _test_friends := false
+var _community := false
 var _folder := "/tmp/funfight-online-smoke-%d/" % OS.get_process_id()
 
 func _initialize() -> void:
@@ -19,6 +20,8 @@ func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--fixture="):
 			_fixture = arg.trim_prefix("--fixture=")
+		elif arg == "--community":
+			_community = true
 		elif arg == "--friends":
 			_test_friends = true
 	var a = _client("fighter-a", Heroes.RED_FIGHTER_ID)
@@ -48,6 +51,8 @@ func run() -> void:
 		_check(is_equal_approx(studio._preview.duration, minf(5.0, dance.length())), "victory preview uses source length")
 		studio._save()
 		_check(not a.profiles.profile.victory.is_empty() and a.profiles.profile.moves.is_empty(), "personal victory slot")
+		if _community and not await _shared_dance(a, b, path):
+			return
 		a._show_menu()
 		var move := str(a.profiles.save_import("online smoke", "Тестовый удар", "attack",
 			_fixture.path_join("fighter.glb")))
@@ -142,6 +147,11 @@ func run() -> void:
 	if not await _until(func(): return left._phase == "result" and right._phase == "result" and left._duel._result_panel.visible and right._duel._result_panel.visible, "both result screens after knockout"):
 		return
 	_check(_contains_label(left, "Победа") and _contains_label(right, "Поражение"), "winner and loser UI")
+	if _community:
+		for client in [left, right]:
+			_check(client._duel.find_children("*", "Label", true, false).any(func(label: Label):
+				return "Автор победного танца · fighter-b" in label.text and label.is_visible_in_tree()),
+				"downloaded victory credits the creator on both clients")
 	if _test_friends:
 		_press(left._duel, "Запрос дружбы")
 		if not await _until(func(): return b._friends.unread_count() == 1, "friend request reaches the opponent"):
@@ -225,6 +235,35 @@ func run() -> void:
 	if _test_friends and not await _friend_invite(a, b):
 		return
 	quit(1 if _failed else 0)
+
+func _shared_dance(a: Node, b: Node, path: String) -> bool:
+	if not OS.get_environment("FUNFIGHT_SERVER_URL").begins_with("ws://127.0.0.1:"):
+		push_error("Use a disposable loopback catalog for --community")
+		quit(1)
+		return false
+	if not b.profiles.set_victory(path, "Победа друга", 5.0):
+		quit(1)
+		return false
+	var id: String = b.profiles.profile.victory.id
+	var remote := id.trim_prefix("victory_")
+	b._show_studio(false)
+	var own = b._screen.get_child(-1)
+	if not await _until(func(): return not own._publication_busy, "publisher ready"):
+		return false
+	own._cards[id].visibility.item_selected.emit(1)
+	if not await _until(func(): return own._published.has(remote), "publish friend's dance"):
+		return false
+	b.profiles.assign_victory("")
+	b._show_menu()
+	a._show_studio(false, true)
+	var catalog = a._screen.get_child(-1)
+	if not await _until(func(): return catalog._page_data.has(remote), "preview friend's dance"):
+		return false
+	catalog._cards[remote].download.pressed.emit()
+	if not a.profiles.assign_victory("shared_" + remote):
+		quit(1)
+		return false
+	return true
 
 func _add_by_id(a: Node, b: Node) -> bool:
 	_press(a._screen, "ДРУЗЬЯ")

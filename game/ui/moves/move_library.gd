@@ -23,6 +23,8 @@ class Card extends MoveTile:
 	var activity: Label
 	var visibility: OptionButton
 	var download: Button
+	var like: Button
+	var favorite: Button
 	var progress: ProgressBar
 
 class Slot extends MoveTile:
@@ -51,6 +53,12 @@ var _hovered: MoveTile
 var _grid := GridContainer.new()
 var _scroll := ScrollContainer.new()
 var _search: LineEdit
+const FEEDS := ["new", "week", "all", "following", "favorites"]
+var _feed := OptionButton.new()
+var _creator := ""
+var _banner := HBoxContainer.new()
+var _summary := UiStyle.title("", 15, UiStyle.AMBER)
+var _follow: Button
 var _filter: OptionButton
 var _status: Label
 var _empty: Label
@@ -109,11 +117,25 @@ func _ready() -> void:
 	_filter.accessibility_name = "Тип приёма"
 	for label in ["Все", "Удары", "Блоки"]:
 		_filter.add_item(label)
-	if not foreign:
-		_filter.add_item("Победы")
+	_filter.add_item("Победы")
 	_filter.custom_minimum_size.x = 145
 	_filter.item_selected.connect(func(_index: int): _apply_filter())
 	toolbar.add_child(_filter)
+	if foreign:
+		for label in ["Новое", "Популярное за неделю", "Популярное за всё время", "От подписок", "Избранное"]:
+			_feed.add_item(label)
+		_feed.item_selected.connect(func(_index: int): _creator_page(""))
+		toolbar.add_child(_feed)
+		_banner.add_child(UiStyle.button("К каталогу", _creator_page.bind("")))
+		_follow = UiStyle.button("Подписаться", _toggle_follow)
+		_banner.add_child(_follow)
+	else:
+		_feed.free()
+	_summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_summary.size_flags_horizontal = SIZE_EXPAND_FILL
+	_banner.add_child(_summary)
+	_banner.hide()
+	layout.add_child(_banner)
 	_status = UiStyle.notice("", 14, UiStyle.PINK)
 	_status.hide()
 	layout.add_child(_status)
@@ -181,7 +203,7 @@ func _texture(move: Dictionary) -> Texture2D:
 
 func _take_for(move: Dictionary) -> Take:
 	if foreign:
-		return Clips.decode(_page_data[move.id], _bones) if _page_data.has(move.id) else null
+		return Clips.catalog_take(_page_data[move.id], _bones) if _page_data.has(move.id) else null
 	return resolve_take.call(move)
 
 func _render_poses() -> void:
@@ -316,22 +338,35 @@ func _make_card(move: Dictionary) -> void:
 	var activity := UiStyle.title("", 13)
 	labels.add_child(activity)
 	card.activity = activity
-	if move.has("author"):
-		var author := UiStyle.title("Автор · " + str(move.author), 13, UiStyle.MUTED)
-		author.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		author.tooltip_text = author.text
-		col.add_child(author)
 	if foreign:
+		var author := UiStyle.button("Автор · " + str(move.author), _creator_page.bind(move.creator))
+		author.clip_text = true
+		author.tooltip_text = "Открыть страницу · " + str(move.author)
+		col.add_child(author)
+		var actions := UiStyle.row(4)
+		col.add_child(actions)
+		var like := UiStyle.button("", _toggle.bind(card, "like"))
+		var favorite := UiStyle.button("", _toggle.bind(card, "favorite"))
+		card.like = like
+		card.favorite = favorite
+		actions.add_child(like)
+		actions.add_child(favorite)
+		_refresh_actions(card)
 		card.download = UiStyle.button("Скачать", _download.bind(card))
 		col.add_child(card.download)
 		card.progress = ProgressBar.new()
-		card.progress.max_value = Clips.BYTES
+		card.progress.max_value = move.size
 		card.progress.show_percentage = true
 		card.progress.hide()
 		col.add_child(card.progress)
 		_download_state(card)
 	else:
-		if move.kind != "victory" and not move.has("standard") and not move.has("checksum"):
+		if not move.has("standard"):
+			var credit := UiStyle.title("Автор · " + str(move.get("author", profiles.profile.nickname)), 13, UiStyle.MUTED)
+			credit.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			credit.tooltip_text = credit.text
+			col.add_child(credit)
+		if not move.has("standard") and not move.has("checksum"):
 			card.visibility = OptionButton.new()
 			card.visibility.accessibility_name = "Статус публикации " + move.name
 			card.visibility.add_item("Закрыт")
@@ -447,6 +482,80 @@ func _set_hover(tile: MoveTile) -> void:
 		image.set_meta("motion", move)
 		player.present_in(image, _texture(move))
 
+func _creator_page(id: String) -> void:
+	_creator = id
+	_banner.hide()
+	_search.clear()
+	if not id.is_empty():
+		_feed.select(0)
+		_filter.select(0)
+	_load_page()
+
+func _show_stats(info: Dictionary) -> void:
+	_banner.visible = not info.is_empty()
+	if info.is_empty():
+		return
+	_summary.text = "%s   ·   Подписчики %d   ·   Публикации %d   ·   Скачивания %d   ·   Лайки %d" % [
+		info.name, info.followers, info.publications, info.downloads, info.likes]
+	_summary.tooltip_text = _summary.text
+	if foreign:
+		_follow.set_meta("following", info.following)
+		_follow.text = "Отписаться" if info.following else "Подписаться"
+		_follow.disabled = false
+
+func _toggle_follow() -> void:
+	_follow.disabled = true
+	var id := _creator
+	_react("follow", id, not _follow.get_meta("following", false), func(ok: bool):
+		if _creator == id:
+			_follow.disabled = false
+			if ok:
+				_load_page())
+
+func _refresh_actions(card: Card) -> void:
+	var move := card.move
+	card.like.text = ("Нравится " if move.liked else "Лайк ") + str(int(move.likes))
+	card.like.tooltip_text = "Убрать лайк" if move.liked else "Поставить лайк"
+	card.favorite.text = "В избранном" if move.favorite else "В избранное"
+	card.favorite.size_flags_horizontal = SIZE_EXPAND_FILL
+	card.favorite.tooltip_text = "Убрать из избранного" if move.favorite else "Добавить в избранное"
+
+func _toggle(card: Card, action: String) -> void:
+	var field := "liked" if action == "like" else "favorite"
+	var button := card.like if action == "like" else card.favorite
+	var enabled := not bool(card.move[field])
+	button.disabled = true
+	_react(action, card.move.id, enabled, _toggle_done.bind(card.get_instance_id(), action, field, enabled))
+
+func _toggle_done(ok: bool, instance: int, action: String, field: String, enabled: bool) -> void:
+	var card := instance_from_id(instance) as Card
+	if not card or not card.is_inside_tree():
+		return
+	var button := card.like if action == "like" else card.favorite
+	button.disabled = false
+	if not ok:
+		return
+	card.move[field] = enabled
+	if action == "like":
+		card.move.likes += 1 if enabled else -1
+	_refresh_actions(card)
+	if not _creator.is_empty() or (_feed.selected == 4 and action == "favorite") or (_feed.selected in [1, 2] and action == "like"):
+		_load_page()
+
+func _react(action: String, id: String, enabled: bool, done: Callable, receipt := "") -> void:
+	var connection := Exchange.new()
+	# Finish confirmation even if the user immediately switches to their collection.
+	var host: Node = source if source != null else self
+	host.add_child(connection)
+	connection.key = _exchange.key
+	connection.completed.connect(_reaction_done.bind(enabled, done))
+	connection.submit({"action": action, "id": id, "enabled": enabled, "receipt": receipt})
+
+func _reaction_done(result: Dictionary, enabled: bool, done: Callable) -> void:
+	if result.has("error"):
+		_report(Exchange.message(result), true)
+	done.call(result.get("enabled") == enabled)
+
 func _make_pagination(layout: VBoxContainer) -> void:
 	var footer := UiStyle.row(8)
 	footer.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -478,7 +587,8 @@ func _load_page(cursor := "", direction := "next", number := 1) -> void:
 	_next_button.disabled = true
 	_report("Загрузка каталога…")
 	_exchange.request({"action": "page", "cursor": cursor, "direction": direction,
-		"kind": ["", "attack", "block"][_filter.selected], "q": _search.text.strip_edges()},
+		"community": true, "feed": FEEDS[_feed.selected], "creator": _creator,
+		"kind": KINDS[_filter.selected], "q": _search.text.strip_edges()},
 		_page_received.bind(number))
 
 func _page_received(result: Dictionary, number: int) -> void:
@@ -496,12 +606,14 @@ func _page_received(result: Dictionary, number: int) -> void:
 	_page_text.text = "Страница %d" % _page
 	_previous_button.disabled = _previous.is_empty()
 	_next_button.disabled = _next.is_empty()
+	_show_stats(result.get("creator", {}))
 	var rows: Array = result.get("moves", [])
 	for entry in rows.slice(0, 10):
 		if not entry is Dictionary or not entry.get("id") is String or not Clips.is_digest(entry.id + entry.id) \
 				or not entry.get("checksum") is String or not Clips.is_digest(entry.checksum) \
 				or not entry.get("name") is String or not entry.get("author") is String \
-				or entry.get("kind") not in ["attack", "block"] or entry.get("size") != Clips.BYTES:
+				or entry.get("kind") not in ["attack", "block", "victory"] or entry.get("size") != Clips.catalog_size(entry.kind) \
+				or not entry.has("creator"):
 			continue
 		entry.installed = profiles.has_shared(entry.id, entry.checksum)
 		if entry.installed:
@@ -540,7 +652,7 @@ func _pump_fetch() -> void:
 		add_child(connection)
 		connection.key = _exchange.key
 		_fetch[id] = connection
-		connection.request({"action": "asset", "id": id, "checksum": card.move.checksum},
+		connection.request({"action": "asset", "community": true, "id": id, "checksum": card.move.checksum},
 			_fetch_done.bind(id, connection))
 	if not _fetch.is_empty():
 		_report("Загрузка предпросмотров…")
@@ -554,8 +666,9 @@ func _fetch_done(result: Dictionary, id: String, connection: Exchange) -> void:
 	connection.queue_free()
 	var card: Card = _cards[id]
 	var data: PackedByteArray = result.get("data", PackedByteArray())
-	if result.get("done") == true and data.size() == Clips.BYTES and Clips.digest(data) == card.move.checksum:
+	if result.get("done") == true and Clips.valid_catalog(data, card.move.kind) and Clips.digest(data) == card.move.checksum:
 		_page_data[id] = data
+		card.move.receipt = result.get("receipt", "")
 		_poses_dirty = true
 		card.move.online = true
 		card.download.tooltip_text = ""
@@ -577,7 +690,8 @@ func _download_state(card: Card) -> void:
 	card.download.disabled = card.move.installed or _save_requested.has(card.move.id)
 	if card.move.installed:
 		card.download.text = "В коллекции"
-		card.activity.text = ""
+		card.download.tooltip_text = "Скачали %d" % card.move.downloads
+		card.activity.text = "За неделю · %d" % card.move.week if _feed.selected == 1 else ""
 	elif _save_requested.has(card.move.id):
 		card.download.text = "Скачивание…"
 	elif not card.move.get("online", false):
@@ -587,8 +701,8 @@ func _download_state(card: Card) -> void:
 		if card.download.tooltip_text.is_empty():
 			card.download.tooltip_text = Exchange.ERRORS.offline
 	else:
-		card.activity.text = ""
-		card.download.text = "Скачать"
+		card.activity.text = "За неделю · %d" % card.move.week if _feed.selected == 1 else ""
+		card.download.text = "Скачать  ·  %d" % card.move.downloads
 
 func _download(card: Card) -> void:
 	var id: String = card.move.id
@@ -606,29 +720,49 @@ func _download(card: Card) -> void:
 		_pump_fetch()
 
 func _save_download(card: Card) -> void:
+	if card.move.installed:
+		return
 	if profiles.save_shared(card.move, _page_data[card.move.id]):
 		card.move.installed = true
+		_react("download", card.move.id, true, _saved_count.bind(card.get_instance_id()), card.move.receipt)
 		_report("Приём добавлен в коллекцию.")
 	else:
 		_show_error()
+
+func _saved_count(ok: bool, instance: int) -> void:
+	var card := instance_from_id(instance) as Card
+	if not ok or not card or not card.is_inside_tree():
+		return
+	card.move.downloads += 1
+	_download_state(card)
+	if not _creator.is_empty() or _feed.selected in [1, 2]:
+		_load_page()
 
 func _refresh_publications() -> void:
 	if not _cards.values().any(func(card: Card): return card.visibility != null):
 		return
 	_publication_busy = true
 	_update_publications()
-	_exchange.request({"action": "own"}, func(result: Dictionary):
+	_exchange.request({"action": "own", "community": true}, func(result: Dictionary):
 		_publication_busy = false
 		if result.has("error"):
 			_report(Exchange.message(result), true)
 		else:
 			_published = result.get("ids", [])
+			_show_stats(result.get("creator", {}))
+			for card: Card in _cards.values():
+				if card.visibility:
+					var stats: Array = result.get("stats", {}).get(_remote_id(card), [])
+					card.activity.text = "Лайки %d · Скачали %d" % stats if stats.size() == 2 else ""
 		_update_publications())
+
+func _remote_id(card: Card) -> String:
+	return str(card.move.id).trim_prefix("victory_")
 
 func _update_publications() -> void:
 	for card: Card in _cards.values():
 		if card.visibility:
-			card.visibility.select(1 if _published.has(card.move.id) else 0)
+			card.visibility.select(1 if _published.has(_remote_id(card)) else 0)
 			card.visibility.disabled = _publication_busy
 
 func _change_publication(index: int, card: Card) -> void:
@@ -638,16 +772,17 @@ func _change_publication(index: int, card: Card) -> void:
 	_update_publications()
 	if index == 0:
 		_report("Закрытие публикации…")
-		_exchange.request({"action": "close", "id": card.move.id}, _publication_done.bind(card, false))
+		_exchange.request({"action": "close", "id": _remote_id(card)}, _publication_done.bind(card, false))
 		return
 	var move := card.move
-	var data := Clips.encode(resolve_take.call(move), move, _bones)
+	var take: Take = resolve_take.call(move)
+	var data := Clips.victory_packet(take, move, _bones).slice(35) if move.kind == "victory" else Clips.encode(take, move, _bones)
 	var checksum := Clips.digest(data) if not data.is_empty() else ""
 	if source == null or data.is_empty():
 		_publication_done({"error": "asset"}, card, true)
 		return
 	source.start(profiles)
-	if not source.stage(move.id, checksum, data):
+	if not source.stage(_remote_id(card), checksum, data):
 		_publication_done({"error": "profile"}, card, true)
 		return
 	_report("Подключение источника анимации…")
@@ -661,8 +796,8 @@ func _source_ready(result: Dictionary, card: Card, checksum: String) -> void:
 		_publication_done(result, card, true)
 		return
 	_report("Проверка анимации…")
-	_exchange.request({"action": "publish", "id": card.move.id, "name": card.move.name,
-		"kind": card.move.kind, "author": profiles.profile.nickname, "checksum": checksum, "size": Clips.BYTES},
+	_exchange.request({"action": "publish", "id": _remote_id(card), "name": card.move.name,
+		"kind": card.move.kind, "author": profiles.profile.nickname, "checksum": checksum, "size": Clips.catalog_size(card.move.kind)},
 		_publication_done.bind(card, true))
 
 func _publication_done(result: Dictionary, card: Card, publishing: bool) -> void:
@@ -670,12 +805,13 @@ func _publication_done(result: Dictionary, card: Card, publishing: bool) -> void
 	if result.has("error"):
 		_report(Exchange.message(result), true)
 	elif result.get("published") == publishing:
-		if publishing and not _published.has(card.move.id):
-			_published.append(card.move.id)
+		if publishing and not _published.has(_remote_id(card)):
+			_published.append(_remote_id(card))
 		elif not publishing:
-			_published.erase(card.move.id)
+			_published.erase(_remote_id(card))
 			if source != null:
-				source.drop(card.move.id)
+				source.drop(_remote_id(card))
+		_refresh_publications()
 		_report("Приём опубликован." if publishing else "Публикация закрыта.")
 	_update_publications()
 

@@ -35,6 +35,7 @@ var _overlay := CanvasLayer.new()
 var _screen: Control
 var _page := ""
 var _waiting_key := -1
+var _first_key := 0
 var _key_buttons: Array[Button] = []
 var _key_status: Label
 var _cache: Dictionary = {}
@@ -82,18 +83,45 @@ func _process(delta: float) -> void:
 		arena.actor.animate_standing(delta)
 
 func _input(event: InputEvent) -> void:
-	if _page != "settings" or _waiting_key < 0 or not event is InputEventKey or not event.pressed or event.echo:
+	if _page != "settings" or _waiting_key < 0:
 		return
-	get_viewport().set_input_as_handled()
-	var key: int = event.physical_keycode
+	var key := Controls.code(event)
 	if key == 0:
 		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var hovered := get_viewport().gui_get_hovered_control()
+		if hovered is BaseButton:
+			if event.pressed and hovered == _key_buttons[_waiting_key]:
+				_waiting_key = -1
+				_key_status.text = "Изменение отменено."
+				_update_bindings()
+				get_viewport().set_input_as_handled()
+			return
+	get_viewport().set_input_as_handled()
+	if event.is_echo():
+		return
+	if event.is_pressed():
+		if not _first_key and not Controls.wheel(key):
+			_first_key = key
+			_key_buttons[_waiting_key].text = Controls.label(key) + "+…"
+			_key_status.text = "Отпустите для одной кнопки или нажмите вторую."
+			return
+		if key == _first_key:
+			return
+		_save_binding([_first_key, key] if _first_key else key)
+	elif key == _first_key:
+		_save_binding(key)
+
+func _save_binding(value: Variant) -> void:
+	_first_key = 0
 	var keys: Array = profiles.profile.keys
-	if keys.has(key) and keys[_waiting_key] != key:
-		_key_status.text = "Клавиша %s уже назначена для «%s»." % [Controls.label(key), Controls.LABELS[keys.find(key)]]
+	var conflict := keys.find(value)
+	if conflict >= 0 and conflict != _waiting_key:
+		_key_status.text = "%s уже назначено для «%s». Попробуйте ещё раз." % [Controls.label(value), Controls.LABELS[conflict]]
+		_update_bindings()
 		return
 	var next := profiles.profile.duplicate(true)
-	next.keys[_waiting_key] = key
+	next.keys = Controls.rebind(keys, _waiting_key, value)
 	if profiles.save(next):
 		Controls.apply(next.keys)
 		_key_status.text = "Управление сохранено."
@@ -439,8 +467,10 @@ func _show_settings() -> void:
 	settings.values = preferences.values.duplicate()
 	settings.nickname = profiles.profile.nickname
 	settings.binding_requested.connect(func(index: int):
+		_first_key = 0
 		_waiting_key = index
-		_key_status.text = "Нажмите новую клавишу."
+		get_viewport().gui_release_focus()
+		_key_status.text = "Нажмите одну или две кнопки. Повторный клик по полю отменяет ввод."
 		_update_bindings()
 	)
 	settings.reset_bindings.connect(_reset_bindings)
@@ -478,6 +508,7 @@ func _update_bindings() -> void:
 	for i in _key_buttons.size():
 		var waiting := _waiting_key == i
 		_key_buttons[i].text = "Нажмите…" if waiting else Controls.label(profiles.profile.keys[i])
+		_key_buttons[i].tooltip_text = _key_buttons[i].text
 		_key_buttons[i].theme_type_variation = &"PrimaryButton" if waiting else &""
 
 func _show_studio(creating: bool, foreign := false, reveal_id := "") -> void:
@@ -552,7 +583,7 @@ func _resolve_take(move: Dictionary) -> Take:
 	else:
 		var path := profiles.motion_path(move)
 		if move.has("checksum"):
-			result = Clips.load_verified(path, move.checksum, _move_bones)
+			result = Clips.load_verified(path, move.checksum, _move_bones, move.kind)
 			if result == null:
 				return null
 		else:
