@@ -32,7 +32,7 @@ func _ready() -> void:
 	add_child(layout)
 	layout.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	var pane := UiStyle.glass_panel()
-	pane.custom_minimum_size.x = 390
+	pane.custom_minimum_size.x = 535
 	pane.size_flags_vertical = SIZE_SHRINK_BEGIN
 	layout.add_child(pane)
 	var col := UiStyle.column(10)
@@ -43,13 +43,21 @@ func _ready() -> void:
 	preview_panel.add_theme_stylebox_override("panel", UiStyle.card_frame())
 	preview_panel.size_flags_horizontal = SIZE_EXPAND_FILL
 	layout.add_child(preview_panel)
+	layout.move_child(preview_panel, 0)
 	var preview_content := UiStyle.column(8)
 	preview_panel.add_child(preview_content)
-	_view = UiStyle.texture(null, Vector2(280, 200))
-	_view.size_flags_vertical = SIZE_EXPAND_FILL
+	var stage := Control.new()
+	stage.custom_minimum_size = Vector2(280, 250)
+	stage.size_flags_vertical = SIZE_EXPAND_FILL
+	preview_content.add_child(stage)
+	UiStyle.backdrop(stage, UiStyle.PODIUM)
+	_view = UiStyle.texture(null, Vector2.ZERO)
+	stage.add_child(_view)
+	_view.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_view.anchor_top = .03
+	_view.anchor_bottom = .86
 	_view.mouse_filter = MOUSE_FILTER_STOP
 	_view.gui_input.connect(_orbit)
-	preview_content.add_child(_view)
 	_playback = UiStyle.button("Приостановить", _toggle_playback)
 	_playback.size_flags_horizontal = SIZE_SHRINK_CENTER
 	_playback.disabled = true
@@ -66,6 +74,12 @@ func _ready() -> void:
 	else:
 		_filename.hide()
 		_progress_panel.hide()
+	if not _preview and job.pid <= 0 and DisplayServer.get_name() != "headless":
+		_present({"kind": "attack", "standard": 0}, null)
+		if _preview:
+			_preview.still()
+			_playback.disabled = true
+			_playback.text = "Ожидание приёма"
 	get_window().files_dropped.connect(_files_dropped)
 
 func _make_editor(col: VBoxContainer) -> void:
@@ -123,6 +137,7 @@ func _make_editor(col: VBoxContainer) -> void:
 	row.add_child(reset)
 	_submit = UiStyle.button("Сохранить", _save, true)
 	_submit.disabled = true
+	_submit.custom_minimum_size.y = 55
 	col.add_child(_submit)
 	_status = UiStyle.notice("", 14)
 	_status.hide()

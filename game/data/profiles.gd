@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Heroes = preload("res://game/data/hero_models.gd")
 const Rules = preload("res://game/combat/rules.gd")
 const Controls = preload("res://game/data/controls.gd")
 const Take = preload("res://game/motion/take.gd")
@@ -79,6 +80,8 @@ func authenticate(login: String, password: String, create: bool) -> bool:
 		return false
 	account = id
 	profile = stored
+	if profile.has("hero") and Heroes.path_for(str(profile.hero)).is_empty():
+		profile.hero = Heroes.DEFAULT_ID
 	profile["keys"] = Controls.validate(profile.get("keys"))
 	profile["slots"] = _validated_slots()
 	if not profile.has("victory"):

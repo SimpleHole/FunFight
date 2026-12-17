@@ -7,7 +7,6 @@ const YAW := -.45
 const PREVIEW_CLIP := &"_hero_preview/loop"
 
 var showcase := false
-var play_gallery_animation := false
 var motion_size := Vector2i.ZERO
 var actor := Fighter.new()
 var _pivot := Node3D.new()
@@ -54,15 +53,7 @@ func open_model(id: String, packed: PackedScene) -> bool:
 	if not actor.set_fighter(id, packed):
 		return false
 	_preview_player = null
-	var gallery_clip := Models.gallery_animation(id) if play_gallery_animation else ""
-	var has_gallery_clip := not gallery_clip.is_empty() and _prepare_animation(gallery_clip)
-	if has_gallery_clip:
-		actor.skeleton.reset_bone_poses()
-		_play_preview_animation()
-		_preview_player.seek(.36 + Models.SOMA_HERO_NAMES.keys().find(id) * .18, true)
-		_preview_player.pause()
-		actor.position.y = 0
-	elif motion_size == Vector2i.ZERO:
+	if motion_size == Vector2i.ZERO:
 		actor.animate_standing(.35)
 	else:
 		actor.static_stance = true
@@ -93,9 +84,9 @@ func open_model(id: String, packed: PackedScene) -> bool:
 	_camera.position = target + Vector3(0, .21, 4.6)
 	_camera.look_at(target)
 	if motion_size == Vector2i.ZERO:
-		_yaw = {"aster": .38, Models.DEMON_ID: -.62, Models.FROG_ID: .24, Models.RED_FIGHTER_ID: -.25}.get(id, YAW)
+		_yaw = YAW
 	_pivot.rotation.y = _yaw
-	if motion_size == Vector2i.ZERO and not has_gallery_clip and not showcase and _prepare_animation(""):
+	if motion_size == Vector2i.ZERO and not showcase and _prepare_animation(""):
 		_play_preview_animation()
 	return true
 

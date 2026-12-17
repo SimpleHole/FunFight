@@ -4,8 +4,8 @@ func run() -> void:
 	if not OS.get_environment("FUNFIGHT_SERVER_URL").begins_with("ws://127.0.0.1:"):
 		quit(1)
 		return
-	var a = _client("evo-a", "aster")
-	var b = _client("evo-b", "eclipse")
+	var a = _client("evo-a", Heroes.GORN_ID)
+	var b = _client("evo-b", Heroes.VETERAN_ID)
 	b._overlay.hide()
 	b.arena.hide()
 	_press(a._screen, "Лобби")

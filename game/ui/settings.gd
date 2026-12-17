@@ -26,25 +26,24 @@ var _percentages: Dictionary = {}
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
-	var sidebar := UiStyle.column(6)
-	UiStyle.place(sidebar, self, Vector2(55, 98), Vector2(231, 0))
-	var title := UiStyle.display_title("НАСТРОЙКИ", 27)
-	title.custom_minimum_size.y = 61
-	sidebar.add_child(title)
+	UiStyle.banner(self, "НАСТРОЙКИ")
+	var sidebar := UiStyle.column(18)
+	UiStyle.place(sidebar, self, Vector2(70, 179), Vector2(270, 0))
 	for caption in SECTIONS:
 		var index := _tabs.size()
 		var tab := UiStyle.button(caption, func(): _select_section(index))
-		tab.custom_minimum_size.y = 43
-		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		tab.custom_minimum_size.y = 65
+		tab.add_theme_font_size_override("font_size", 19)
+		tab.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_tabs.append(tab)
 		sidebar.add_child(tab)
 
 	add_child(_scroll)
 	_scroll.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	_scroll.offset_left = 316
-	_scroll.offset_top = 83
-	_scroll.offset_right = -105
-	_scroll.offset_bottom = -76
+	_scroll.offset_left = 368
+	_scroll.offset_top = 179
+	_scroll.offset_right = -70
+	_scroll.offset_bottom = -135
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.follow_focus = true
 	_groups.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -68,10 +67,10 @@ func _ready() -> void:
 	var footer := UiStyle.row(14)
 	add_child(footer)
 	footer.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
-	footer.offset_left = 316
-	footer.offset_right = -105
-	footer.offset_top = -69
-	footer.offset_bottom = -27
+	footer.offset_left = 368
+	footer.offset_right = -70
+	footer.offset_top = -119
+	footer.offset_bottom = -58
 	footer.add_child(UiStyle.button("↶  По умолчанию", _restore_defaults))
 	_status = UiStyle.title("", 14, UiStyle.MUTED)
 	_status.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -84,13 +83,8 @@ func _ready() -> void:
 	_select_section(0, false)
 
 func _build_graphics() -> void:
-	var row := UiStyle.row(26)
-	_section(0).add_child(row)
-	var left := UiStyle.column(3)
-	var right := UiStyle.column(3)
-	for column in [left, right]:
-		column.size_flags_horizontal = SIZE_EXPAND_FILL
-		row.add_child(column)
+	var left := _section(0)
+	var right := left
 	_option(left, "Режим отображения", "fullscreen", ["В окне", "Полный экран"], [false, true])
 	var widths := [960, 1280, 1600, 1920, 2560, 3840]
 	widths.append(values.width)
@@ -182,7 +176,7 @@ func _binding_row(index: int) -> HBoxContainer:
 	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(caption)
 	var key := UiStyle.button("", func(): binding_requested.emit(index))
-	key.custom_minimum_size = Vector2(102, 30)
+	key.custom_minimum_size = Vector2(106, 35)
 	key.clip_text = true
 	key.add_theme_font_size_override("font_size", 12)
 	key.accessibility_name = Controls.LABELS[index]
@@ -194,9 +188,10 @@ func _section(index: int) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	_panels.append(panel)
 	_groups.add_child(panel)
-	var content := UiStyle.column(2)
+	panel.custom_minimum_size.y = 350
+	var content := UiStyle.column(9)
 	panel.add_child(content)
-	var heading := UiStyle.heading("◇  " + SECTIONS[index].to_upper(), 14)
+	var heading := UiStyle.heading(SECTIONS[index].to_upper(), 20)
 	heading.custom_minimum_size.y = 20
 	content.add_child(heading)
 	var divider := HSeparator.new()
@@ -208,15 +203,14 @@ func _select_section(index: int, scroll_to := true) -> void:
 	for i in _panels.size():
 		var active := i == index
 		_tabs[i].theme_type_variation = &"PrimaryButton" if active else &""
-		var frame := UiStyle.box(Color("#171416f2") if active else Color("#111214ed"),
-			Color("#a84a3d") if active else UiStyle.LINE, 1, 15, 5, 7)
-		_panels[i].add_theme_stylebox_override("panel", frame)
+		_panels[i].visible = active
+		_panels[i].add_theme_stylebox_override("panel", UiStyle.card_frame())
 	if scroll_to:
-		_scroll.ensure_control_visible(_panels[index])
+		_scroll.scroll_vertical = 0
 
 func _setting_row(column: VBoxContainer, caption: String, control: Control) -> void:
 	var row := UiStyle.row(8)
-	var label := UiStyle.title(caption, 13)
+	var label := UiStyle.title(caption, 17)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
 	control.accessibility_name = caption

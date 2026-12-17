@@ -18,7 +18,7 @@ var fixture := ""
 var real_video := ""
 var reopen := ""
 var check_job_errors := false
-var benchmark_glass := false
+var benchmark_backdrop := false
 var benchmark_library := false
 
 func _initialize() -> void:
@@ -38,8 +38,8 @@ func run() -> void:
 			reopen = arg.trim_prefix("--reopen=")
 		elif arg == "--job-checks":
 			check_job_errors = true
-		elif arg == "--glass-benchmark":
-			benchmark_glass = true
+		elif arg in ["--backdrop-benchmark", "--glass-benchmark"]:
+			benchmark_backdrop = true
 		elif arg == "--library-benchmark":
 			benchmark_library = true
 	if not reopen.is_empty():
@@ -50,12 +50,12 @@ func run() -> void:
 	var path := "/tmp/funfight-smoke-%d/" % OS.get_process_id()
 	game.profiles.storage_root = path
 	root.add_child(game)
-	check(game.arena.actor.skeleton != null and game.arena.actor.skeleton.get_bone_count() == 77, "Eclipse rig loaded")
+	check(game.arena.actor.skeleton != null and game.arena.actor.skeleton.get_bone_count() == 77, "Gorn rig loaded")
 	await shot("auth")
 	var profiles: Profiles = game.profiles
 	var fields := game._screen.find_children("*", "LineEdit", true, false) as Array[Node]
 	fields[0].text = "tester"
-	fields[1].text = "Eclipse-Test-Password"
+	fields[1].text = "Gorn-Test-Password"
 	for button: Button in game._screen.find_children("*", "Button", true, false):
 		if button.text == "Создать аккаунт":
 			button.pressed.emit()
@@ -72,8 +72,8 @@ func run() -> void:
 	check(profiles.save(profile), "save nickname")
 	game._show_menu()
 	await shot("menu")
-	if benchmark_glass:
-		await measure_glass()
+	if benchmark_backdrop:
+		await measure_backdrop()
 	game._show_profile()
 	await shot("profile")
 	check(profiles.profile.victory.is_empty(), "old profile defaults to standard victory")
@@ -84,6 +84,7 @@ func run() -> void:
 	check(game._page == "moves" and game._screen.get_child(-1)._preview.playing, "profile opens the standard victory preview")
 	game.job.draft_kind = "attack"
 	game._show_settings()
+	game._screen.get_child(-1)._select_section(2)
 	game._key_buttons[2].pressed.emit()
 	await press(KEY_K)
 	check(game._waiting_key == 2, "conflicting binding rejected")
@@ -94,7 +95,7 @@ func run() -> void:
 	game._show_settings()
 
 	var menu: Control = game._top_bar
-	check(menu.find_children("*", "Button", true, false).size() == 8, "top-level navigation is present")
+	check(menu.find_children("*", "Button", true, false).size() == 9, "top-level navigation is present")
 	for button: Button in menu.find_children("*", "Button", true, false):
 		if button.text == "БИБЛИОТЕКА":
 			button.pressed.emit()
@@ -141,7 +142,7 @@ func run() -> void:
 		check(profiles.profile.moves.is_empty() and game.job.saved_id.is_empty(), "preview waits for explicit save")
 		var draft_reopen := Profiles.new()
 		draft_reopen.storage_root = path
-		check(draft_reopen.authenticate("tester", "Eclipse-Test-Password", false) and draft_reopen.profile.moves.is_empty(),
+		check(draft_reopen.authenticate("tester", "Gorn-Test-Password", false) and draft_reopen.profile.moves.is_empty(),
 			"an unsaved draft stays out of the library on restart")
 		var take: Take = game.job.take
 		check(take != null and take.rotations.size() == 77, "all tracks mapped")
@@ -210,10 +211,10 @@ func run() -> void:
 		"gallery has no extra page title")
 	var gallery := game._screen.get_child(-1) as Heroes
 	var deadline := Time.get_ticks_msec() + 8000
-	while not (gallery._tiles.has("aster") and gallery._live_id == "eclipse") and Time.get_ticks_msec() < deadline:
+	while not (gallery._tiles.has(HeroModels.VETERAN_ID) and gallery._live_id == HeroModels.GORN_ID) and Time.get_ticks_msec() < deadline:
 		await process_frame
-	check(gallery._tiles.has("aster") and gallery._live_id == "eclipse", "both models are discovered and Eclipse is initially selected")
-	if not gallery._tiles.has("aster") or gallery._live == null:
+	check(gallery._tiles.has(HeroModels.VETERAN_ID) and gallery._live_id == HeroModels.GORN_ID, "both models are discovered and Gorn is initially selected")
+	if not gallery._tiles.has(HeroModels.VETERAN_ID) or gallery._live == null:
 		quit(1)
 		return
 	# A centered row moves when the third thumbnail arrives. Wait for layout
@@ -222,29 +223,29 @@ func run() -> void:
 		await process_frame
 	await process_frame
 	await process_frame
-	await shot("heroes-eclipse")
-	var aster_tile: HeroTile = gallery._tiles.aster
+	await shot("heroes-gorn")
+	var veteran_tile: HeroTile = gallery._tiles[HeroModels.VETERAN_ID]
 	if DisplayServer.get_name() == "headless":
-		gallery._choose("aster")
+		gallery._choose(HeroModels.VETERAN_ID)
 	else:
-		var hit := Vector2(180, 228)
-		check(aster_tile._hits_model(hit), "Aster's torso is inside its rendered mask")
-		var point := aster_tile.get_global_transform_with_canvas() * hit
-		var blank := aster_tile.get_global_transform_with_canvas() * Vector2(18, 18)
+		var hit := HeroTile.VIEW * .5
+		check(veteran_tile._hits_model(hit), "Veteran's torso is inside its rendered mask")
+		var point := veteran_tile.get_global_transform_with_canvas() * hit
+		var blank := veteran_tile.get_global_transform_with_canvas() * Vector2(18, 18)
 		await hero_click(blank)
-		check(gallery._selected == "eclipse", "the empty part of a preview is not selectable")
+		check(gallery._selected == HeroModels.GORN_ID, "the empty part of a preview is not selectable")
 		await hero_click(point, Vector2(65, 0))
-		check(gallery._selected == "eclipse", "dragging a nonselected model never selects it")
+		check(gallery._selected == HeroModels.GORN_ID, "dragging a nonselected model never selects it")
 		await hero_click(point)
-	check(profiles.profile.get("hero") == "aster", "one click selects Aster and saves immediately")
+	check(profiles.profile.get("hero") == HeroModels.VETERAN_ID, "one click selects Veteran and saves immediately")
 	deadline = Time.get_ticks_msec() + 8000
-	while gallery._live_id != "aster" and Time.get_ticks_msec() < deadline:
+	while gallery._live_id != HeroModels.VETERAN_ID and Time.get_ticks_msec() < deadline:
 		await process_frame
-	check(gallery._live_id == "aster" and not gallery._tiles.eclipse._selected, "only Aster has the selection after switching")
-	if gallery._live_id == "aster" and DisplayServer.get_name() != "headless":
-		var point := aster_tile.get_global_transform_with_canvas() * Vector2(180, 228)
+	check(gallery._live_id == HeroModels.VETERAN_ID and not gallery._tiles[HeroModels.GORN_ID]._selected, "only Veteran has the selection after switching")
+	if gallery._live_id == HeroModels.VETERAN_ID and DisplayServer.get_name() != "headless":
+		var point := veteran_tile.get_global_transform_with_canvas() * (HeroTile.VIEW * .5)
 		var unchanged := gallery._live._yaw
-		await shot("heroes-aster")
+		await shot("heroes-veteran")
 		await hero_click(point, Vector2(140, 0))
 		check(absf(gallery._live._yaw - unchanged) > .8, "drag rotates the selected 3D model")
 		await shot("heroes-orbit", .45)
@@ -259,17 +260,17 @@ func run() -> void:
 		await create_timer(2.8).timeout
 		check(gallery._live._yaw > before + .04, "selected model rotates after inactivity")
 
-	await exercise_soma_gallery(gallery)
+	check(gallery._tiles.size() == 2, "only Gorn and Veteran are available")
 	var hero_count := HeroModels.discover().size()
 	game._show_menu()
 	game._show_heroes()
 	gallery = game._screen.get_child(-1) as Heroes
 	if DisplayServer.get_name() != "headless":
-		check(gallery._tiles.size() == hero_count and gallery._tiles.aster._selected,
+		check(gallery._tiles.size() == hero_count and gallery._tiles[HeroModels.VETERAN_ID]._selected,
 			"cached thumbnails and saved selection are restored on opening")
 	await click_navigation(game._friends_tab.text)
 	check(game._page == "friends", "Friends opens from the gallery")
-	var eclipse: Skeleton3D = game.arena.actor.skeleton
+	var gorn: Skeleton3D = game.arena.actor.skeleton
 	await click_navigation("ТРЕНИРОВКА")
 	if game._page != "training":
 		check(false, "mouse starts training from Friends")
@@ -278,16 +279,21 @@ func run() -> void:
 	var training = game._screen.get_child(-1)
 	check(training.find_children("*", "OptionButton", true, false).is_empty(), "training uses the saved hero from the gallery")
 	check(training._meters.guard.value == 100 and training._meters.energy.value == 100, "guard and energy meters")
-	var aster: Skeleton3D = game.arena.actor.skeleton
-	var same_rig := aster != eclipse and aster.get_bone_count() == eclipse.get_bone_count()
-	if same_rig:
-		for i in aster.get_bone_count():
-			same_rig = same_rig and aster.get_bone_name(i) == eclipse.get_bone_name(i)
-			same_rig = same_rig and aster.get_bone_parent(i) == eclipse.get_bone_parent(i)
-			same_rig = same_rig and aster.get_bone_rest(i).is_equal_approx(eclipse.get_bone_rest(i))
-	check(game.arena.actor.fighter_id == "aster" and same_rig, "training uses Aster with the same imported rig as Eclipse")
+	var veteran: Skeleton3D = game.arena.actor.skeleton
+	var same_rig: bool = veteran != gorn and game.arena.actor._animation_bones.size() == 77
+	for i in gorn.get_bone_count():
+		var bone := veteran.find_bone(gorn.get_bone_name(i))
+		if bone < 0:
+			same_rig = false
+			break
+		var parent := gorn.get_bone_parent(i)
+		var expected := veteran.find_bone(gorn.get_bone_name(parent)) if parent >= 0 else -1
+		same_rig = same_rig and veteran.get_bone_parent(bone) == expected and veteran.get_bone_rest(bone).is_finite()
+	check(game.arena.actor._springs != null, "Veteran scarf physics initialized")
+	check(game.arena.actor.fighter_id == HeroModels.VETERAN_ID and same_rig, "training uses Veteran with the same joint hierarchy as Gorn")
 	var meshes: Array[Node] = game.arena.actor.find_children("*", "MeshInstance3D", true, false)
-	check(meshes.size() == 1 and (meshes[0] as MeshInstance3D).skin != null, "Aster loads with a skinned mesh")
+	check(meshes.size() == 2 and meshes.all(func(mesh): return mesh.skin != null), "Veteran body and eyelids are skinned")
+	check(game.arena.actor._eyes._lids != null, "blink shapes loaded")
 	var start_x: float = game.arena.actor.global_position.x
 	await press(KEY_D, .26)
 	var forward_x: float = game.arena.actor.global_position.x
@@ -574,11 +580,11 @@ func stage_fixture(source: String, destination: String) -> void:
 func check_reopen(path: String, expect_take: bool) -> void:
 	var reopened := Profiles.new()
 	reopened.storage_root = path
-	if not reopened.authenticate("tester", "Eclipse-Test-Password", false):
+	if not reopened.authenticate("tester", "Gorn-Test-Password", false):
 		check(false, "login after reopening storage")
 		return
 	check(reopened.profile.nickname == "Роман" and int(reopened.profile.trainings) == 1 and int(reopened.profile.keys[2]) == KEY_H, "persist profile and settings")
-	check(reopened.profile.get("hero") == "aster", "hero selection persists after restarting")
+	check(reopened.profile.get("hero") == HeroModels.VETERAN_ID, "hero selection persists after restarting")
 	if expect_take:
 		check(reopened.equipped(0).name == "Хук из видео", "persist saved take and equipped slot")
 		check(reopened.avatar() != null, "avatar persists")
@@ -587,7 +593,7 @@ func check_reopen(path: String, expect_take: bool) -> void:
 func check_friends_navigation() -> void:
 	var destinations := {
 		"ГЛАВНОЕ": "menu", "БИБЛИОТЕКА": "moves", "ГЕРОИ": "heroes",
-		"ПРОФИЛЬ": "profile", "НАСТРОЙКИ": "settings",
+		"ТОП": "top", "ПРОФИЛЬ": "profile", "НАСТРОЙКИ": "settings",
 	}
 	for title: String in destinations:
 		await click_navigation(game._friends_tab.text)
@@ -611,55 +617,18 @@ func click_navigation(title: String) -> void:
 			root.push_input(event, true)
 		return
 
-func exercise_soma_gallery(gallery: Heroes) -> void:
-	var deadline := Time.get_ticks_msec() + 8000
-	while not gallery._remaining.is_empty() and Time.get_ticks_msec() < deadline:
-		await process_frame
-	for id: String in HeroModels.SOMA_HERO_NAMES:
-		var tile: HeroTile = gallery._tiles.get(id)
-		check(tile != null, "gallery discovers " + id)
-		if tile == null:
-			continue
-		check(tile._can_select_at(Vector2(12, 12)), "SOMA card is selectable outside its thin silhouette")
-		tile.chosen.emit()
-		deadline = Time.get_ticks_msec() + 8000
-		while gallery._live_id != id and Time.get_ticks_msec() < deadline:
-			await process_frame
-		check(gallery._live_id == id and gallery.profiles.profile.get("hero") == id, "SOMA selection is saved")
-		if gallery._live_id != id:
-			continue
-		var preview := gallery._live
-		var rig: Skeleton3D = preview.actor.skeleton
-		var player: AnimationPlayer = preview._preview_player
-		check(rig.get_bone_count() == 77 and player != null and player.is_playing(),
-			"SOMA-77 is animated in the selected card")
-		if player == null or not player.is_playing():
-			continue
-		check(player.get_animation(player.current_animation).loop_mode == Animation.LOOP_LINEAR,
-			"SOMA clapping repeats")
-		var left := rig.find_bone("LeftHand")
-		var right := rig.find_bone("RightHand")
-		for frame in [22, 35, 48]:
-			player.seek(frame / 30.0, true)
-			var distance := rig.get_bone_global_pose(left).origin.distance_to(rig.get_bone_global_pose(right).origin)
-			check(distance < .04, "SOMA hands meet on each clap")
-		player.seek(29 / 30.0, true)
-		check(rig.get_bone_global_pose(left).origin.distance_to(rig.get_bone_global_pose(right).origin) > .15,
-			"SOMA hands separate between claps")
-	gallery._choose("aster")
-
 func exercise_soma_take(take: Take) -> void:
 	var reference := MovePreview.new()
 	var preview := MovePreview.new()
 	root.add_child(reference)
 	root.add_child(preview)
-	reference.open_model("eclipse", null)
+	reference.open_model(HeroModels.GORN_ID, null)
 	var move := {"kind": "attack", "start": 0.0, "end": take.length()}
 	var segments := [
 		["RightArm", "RightForeArm"], ["RightForeArm", "RightHand"],
 		["LeftArm", "LeftForeArm"], ["LeftLeg", "LeftShin"],
 	]
-	for id: String in HeroModels.SOMA_HERO_NAMES:
+	for id: String in [HeroModels.VETERAN_ID]:
 		if not preview.open_model(id, null):
 			check(false, "move preview loads " + id)
 			continue
@@ -745,27 +714,22 @@ func measure_library(profiles: Profiles) -> void:
 	profiles.profile = original
 	game._show_studio(false)
 
-func measure_glass() -> void:
+func measure_backdrop() -> void:
 	var previous := DisplayServer.window_get_vsync_mode()
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var layers: Array[Node] = []
-	for rect: ColorRect in game._screen.find_children("*", "ColorRect", true, false):
-		if rect.material is ShaderMaterial:
-			layers.append(rect)
-	check(not layers.is_empty(), "glass backdrop layers available")
+	var backdrop: TextureRect = game._backdrop
+	check(backdrop.visible and backdrop.texture != null, "menu backdrop available")
 	var rates: Array[float] = []
 	for enabled in [true, false, true, false]:
-		for layer: ColorRect in layers:
-			layer.visible = enabled
+		backdrop.visible = enabled
 		await create_timer(.4).timeout
 		var start := Time.get_ticks_usec()
 		for _i in 90:
 			await RenderingServer.frame_post_draw
 		rates.append(90_000_000.0 / (Time.get_ticks_usec() - start))
-	for layer: ColorRect in layers:
-		layer.show()
+	backdrop.show()
 	DisplayServer.window_set_vsync_mode(previous)
-	print("Glass FPS at ", root.size, " (on/off/on/off): ", rates)
+	print("Backdrop FPS at ", root.size, " (on/off/on/off): ", rates)
 
 func shot(name: String, seconds := .55) -> void:
 	if screenshots.is_empty():

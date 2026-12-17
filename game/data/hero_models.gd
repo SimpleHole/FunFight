@@ -1,24 +1,12 @@
 extends RefCounted
 
 const ROOT := "res://characters/"
-const DEFAULT_ID := "eclipse"
-const DEFAULT_PATH := ROOT + "eclipse_samurai/Eclipse.glb"
-const ASTER_PATH := ROOT + "aster/Aster.glb"
-const DEMON_ID := "demon/Demon.glb"
-const RED_FIGHTER_ID := "red_fighter/Боец_в_красном.glb"
-const FROG_ID := "frog_brawler/Kvak.glb"
+const GORN_ID := "gorn/Gorn.glb"
 const VETERAN_ID := "frog_veteran/Veteran.glb"
-# Match Aster's 1.77 m guard, including the Veteran's deeper crouch.
-const VETERAN_SCALE := 1.77 / .756
-const SOMA_HERO_NAMES := {
-	"soma_77/Standard.glb": "SOMA-77 · Обычное",
-	"soma_77/Heavy.glb": "SOMA-77 · Крупное",
-	"soma_77/Female.glb": "SOMA-77 · Женское",
-}
+const DEFAULT_ID := GORN_ID
+const DEFAULT_PATH := ROOT + DEFAULT_ID
 const SPRING_RIGS := {
 	VETERAN_ID: preload("res://characters/frog_veteran/spring_rig.gd"),
-	DEMON_ID: preload("res://characters/demon/spring_rig.gd"),
-	RED_FIGHTER_ID: preload("res://characters/red_fighter/spring_rig.gd"),
 }
 
 static var _paths: Dictionary = {}
@@ -39,7 +27,7 @@ static func discover() -> Dictionary:
 		if path != DEFAULT_PATH and not path.get_file().begins_with(".") \
 				and path.get_extension().to_lower() in ["glb", "gltf"] \
 				and ResourceLoader.exists(path, "PackedScene"):
-			_paths["aster" if path == ASTER_PATH else path.trim_prefix(ROOT)] = path
+			_paths[path.trim_prefix(ROOT)] = path
 	return _paths.duplicate()
 
 static func path_for(id: String) -> String:
@@ -50,27 +38,17 @@ static func path_for(id: String) -> String:
 	return _paths.get(id, "")
 
 static func display_name(id: String, path: String) -> String:
-	if id == "aster":
-		return "Астер"
-	if id == DEMON_ID:
-		return "Демон"
-	if id == FROG_ID:
-		return "Квак"
+	if id == GORN_ID:
+		return "Горн"
 	if id == VETERAN_ID:
 		return "Квак · Ветеран"
-	return SOMA_HERO_NAMES.get(id, path.get_file().get_basename().replace("_", " "))
+	return path.get_file().get_basename().replace("_", " ")
 
-static func gallery_animation(id: String) -> String:
-	return "clap" if SOMA_HERO_NAMES.has(id) else ""
-
-static func is_frog(id: String) -> bool:
-	return id == FROG_ID or id == VETERAN_ID
-
-static func model_scale(id: String) -> float:
-	return VETERAN_SCALE if id == VETERAN_ID else 1.0
+static func sculpted_fists(id: String) -> bool:
+	return id == GORN_ID or id == VETERAN_ID
 
 static func procedural_pose_scale(id: String) -> float:
-	return .5 if is_frog(id) else 1.0
+	return .5 if sculpted_fists(id) else 1.0
 
 static func find_skeleton(model: Node) -> Skeleton3D:
 	var skeleton := model as Skeleton3D

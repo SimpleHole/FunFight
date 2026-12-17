@@ -6,7 +6,7 @@ const UiStyle = preload("res://game/ui/skin.gd")
 const Preview = preload("res://game/ui/heroes/hero_preview.gd")
 const Outline = preload("res://game/ui/heroes/hero_outline.gdshader")
 const Stage = preload("res://game/ui/heroes/hero_stage.gdshader")
-const VIEW := Vector2(Preview.PREVIEW_SIZE)
+const VIEW := Vector2(326, 202)
 
 var hero_name: String
 var select_whole_card := false
@@ -18,6 +18,7 @@ var artwork := TextureRect.new()
 var _outline := ShaderMaterial.new()
 var _stage := ShaderMaterial.new()
 var _selected := false
+var _caption := Label.new()
 var _down := false
 var _dragged := false
 var _origin := Vector2.ZERO
@@ -38,14 +39,20 @@ func _ready() -> void:
 	artwork.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	artwork.texture = thumbnail
+	artwork.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	artwork.pivot_offset = VIEW * .5
 	_outline.shader = Outline
 	artwork.material = _outline
 	UiStyle.place(artwork, self, Vector2.ZERO, VIEW)
-	var nameplate := UiStyle.heading(hero_name, 24)
+	var nameplate := _caption
+	nameplate.text = hero_name.to_upper()
+	nameplate.add_theme_font_override("font", UiStyle.display_font())
+	nameplate.add_theme_font_size_override("font_size", 19)
+	nameplate.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	nameplate.mouse_filter = MOUSE_FILTER_IGNORE
 	nameplate.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nameplate.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	UiStyle.place(nameplate, self, Vector2(0, VIEW.y - 2), Vector2(VIEW.x, 30))
+	UiStyle.place(nameplate, self, Vector2(7, VIEW.y - 12), Vector2(VIEW.x - 14, 42))
 	mouse_entered.connect(func(): _highlight(1.022))
 	mouse_exited.connect(func(): _highlight(1.0))
 
@@ -57,6 +64,8 @@ func show_preview(value: Preview) -> void:
 
 func select(value: bool, immediate := false) -> void:
 	_selected = value
+	_caption.add_theme_stylebox_override("normal", UiStyle.plate(UiStyle.RED if value else UiStyle.SLOT, 6, 0))
+	_stage.set_shader_parameter("selected", value)
 	if _transition:
 		_transition.kill()
 	var opacity := 1.0 if value else 0.0
@@ -86,10 +95,13 @@ func _hits_model(at: Vector2) -> bool:
 	var local := artwork.get_transform().affine_inverse() * at
 	if not Rect2(Vector2.ZERO, VIEW).has_point(local):
 		return false
-	return silhouette.get_bitv(Vector2i(local / VIEW * Vector2(silhouette.get_size())))
+	var pixels := Vector2(silhouette.get_size())
+	var drawn := pixels * minf(VIEW.x / pixels.x, VIEW.y / pixels.y)
+	var point := local - (VIEW - drawn) * .5
+	return Rect2(Vector2.ZERO, drawn).has_point(point) and silhouette.get_bitv(Vector2i(point / drawn * pixels))
 
 func _can_select_at(at: Vector2) -> bool:
-	return Rect2(Vector2.ZERO, size).has_point(at) if select_whole_card else _hits_model(at)
+	return Rect2(Vector2.ZERO, size).has_point(at) if select_whole_card or at.y >= VIEW.y - 12 else _hits_model(at)
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:

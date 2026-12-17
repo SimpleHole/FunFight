@@ -1,5 +1,7 @@
 extends Node3D
 
+signal impact_seen(strength: float)
+
 const Preferences = preload("res://game/data/preferences.gd")
 
 var shake := 0.0
@@ -76,6 +78,7 @@ func miss(actor) -> void:
 func impact(actor, guard: bool, ms := 65, event := "hit", low := false) -> void:
 	var at: Vector3 = actor.joint("Hips" if low else "Chest")
 	var force := clampf(ms / 100.0, .35, 1.6)
+	impact_seen.emit(force * (.3 if guard else .85))
 	actor.recoil = .13 if guard else .37 * force
 	actor.cloth_impulse(force)
 	shake = maxf(shake, .052 * force)

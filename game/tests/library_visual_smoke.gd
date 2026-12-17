@@ -13,10 +13,10 @@ func run() -> void:
 		push_error("Expected loopback test server and existing GLB fixture")
 		quit(1)
 		return
-	var b = _client("test-b", Heroes.DEMON_ID)
+	var b = _client("test-b", Heroes.VETERAN_ID)
 	b._overlay.hide()
 	b.arena.hide()
-	var a = _client("test-a", "aster")
+	var a = _client("test-a", Heroes.GORN_ID)
 	var path := _fixture.path_join("fighter.glb")
 	var dance := Take.load_file(path) as Take
 	if dance == null:
@@ -51,7 +51,7 @@ func run() -> void:
 		await capture("preview")
 		if not await _until(func(): return library._viewer != null and library._viewer.playing, "looping viewer"):
 			return
-		_check(library._viewer.actor.fighter_id == "aster", "current hero")
+		_check(library._viewer.actor.fighter_id == Heroes.GORN_ID, "current hero")
 		_press(library._modal, "Назначить  ·  Победа")
 		await capture("assigned")
 		_check(profiles.profile.victory.get("id") == id and library._slots[4].get_global_rect().end.x <= 1280, "assigned, slots fit")

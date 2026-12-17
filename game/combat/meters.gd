@@ -4,8 +4,8 @@ const UiStyle = preload("res://game/ui/skin.gd")
 const Combat = preload("res://game/combat/combat_state.gd")
 const WIDTH := 368
 const INSET := 32
-const GUARD := Color("#78ddd4")
-const POWER := Color("#ffce83")
+const GUARD := Color("#79dfff")
+const POWER := UiStyle.AMBER
 
 var health: ProgressBar
 var guard: ProgressBar
@@ -23,7 +23,7 @@ func setup(parent: Control, caption: String, reverse: bool, friendly: bool, adva
 	add_theme_constant_override("separation", 4)
 	var panel := PanelContainer.new()
 	panel.mouse_filter = MOUSE_FILTER_IGNORE
-	panel.add_theme_stylebox_override("panel", UiStyle.box(Color("#100f16c4"), UiStyle.LINE, 1, 12, 7, 6))
+	panel.add_theme_stylebox_override("panel", UiStyle.plate(UiStyle.SLOT, 15, 9))
 	add_child(panel)
 	var column := UiStyle.column(5)
 	panel.add_child(column)
@@ -32,8 +32,8 @@ func setup(parent: Control, caption: String, reverse: bool, friendly: bool, adva
 	fighter_name = UiStyle.display_title(caption, 17)
 	fighter_name.size_flags_horizontal = SIZE_EXPAND_FILL
 	fighter_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var tint := UiStyle.AMBER if friendly else UiStyle.PINK
-	_number = UiStyle.title("", 13, tint)
+	var tint := Color("#44eeb3") if friendly else Color("#ff5149")
+	_number = UiStyle.heading("", 16)
 	_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(fighter_name)
 	header.add_child(markers)
@@ -42,7 +42,7 @@ func setup(parent: Control, caption: String, reverse: bool, friendly: bool, adva
 		header.move_child(_number, 0)
 		header.move_child(markers, 1)
 		fighter_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	health = _bar(tint, 7, reverse)
+	health = _bar(tint, 16, reverse)
 	health.max_value = Combat.MAX_HEALTH
 	column.add_child(health)
 	set_health(Combat.MAX_HEALTH)
@@ -65,7 +65,7 @@ func _resource(parent: HBoxContainer, caption: String, tint: Color, reverse: boo
 	parent.add_child(row)
 	var label := UiStyle.title(caption, 12, tint)
 	row.add_child(label)
-	var bar := _bar(tint, 4, reverse)
+	var bar := _bar(tint, 7, reverse)
 	row.add_child(bar)
 	if reverse:
 		row.move_child(label, 1)
@@ -80,8 +80,8 @@ func _bar(tint: Color, height: int, reverse: bool) -> ProgressBar:
 	bar.size_flags_vertical = SIZE_SHRINK_CENTER
 	bar.custom_minimum_size.y = height
 	bar.fill_mode = ProgressBar.FILL_END_TO_BEGIN if reverse else ProgressBar.FILL_BEGIN_TO_END
-	bar.add_theme_stylebox_override("background", UiStyle.box(Color("#ffffff30"), Color.TRANSPARENT, 0, 0, 0, 2))
-	bar.add_theme_stylebox_override("fill", UiStyle.box(tint, Color.TRANSPARENT, 0, 0, 0, 2))
+	bar.add_theme_stylebox_override("background", UiStyle.box(UiStyle.BACK, Color.TRANSPARENT, 0, 0, 0, 2))
+	bar.add_theme_stylebox_override("fill", UiStyle.box(tint, tint.lightened(.42), 1, 0, 0, 4))
 	return bar
 
 func set_health(hp: int) -> void:

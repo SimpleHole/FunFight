@@ -1,11 +1,7 @@
 {
   "protocol": 4,
   "hero_versions": {
-    "aster": "bd0166964fc1849976d4580fade8e3f63a6f23c323dc8d6a60f05b50cab3444e",
-    "demon/Demon.glb": "dba57d4d6a89f04db805e24a8a19b4ec8ea046c4651ee56b4e0fcd850b95f686",
-    "eclipse": "8b2ed867582f455629997af98682ab81d825503a8f1ac3676fa659d2ee317c3b",
-    "red_fighter/Боец_в_красном.glb": "1f530699471ffe74ec588091caa4d9c8703f4690179ff698adf1dd8244fc7561",
-    "frog_brawler/Kvak.glb": "65db2dd1dbf0e66ee848f55c0c6ee9f3c8d1cf9116b388ba4fc52f16cb89b5c7",
-    "frog_veteran/Veteran.glb": "68fb5db7df4b0110198da416833584a5df8f4691471d2ad9d693feb3b51479e7"
+    "gorn/Gorn.glb": "28354446b2003dbe2fb5adcdf649ab89281c8e96c40cf4ff7c92ea5beb5bb502",
+    "frog_veteran/Veteran.glb": "b25e6ea33e169814b2dd8e792bbddf605f02e126c59eda891cd49d3d5fc583a2"
   }
 }

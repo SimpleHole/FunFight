@@ -56,8 +56,9 @@ var _search: LineEdit
 const FEEDS := ["new", "week", "all", "following", "favorites"]
 var _feed := OptionButton.new()
 var _creator := ""
-var _banner := HBoxContainer.new()
-var _summary := UiStyle.title("", 15, UiStyle.AMBER)
+var _banner := PanelContainer.new()
+var _author := UiStyle.heading("", 21, UiStyle.AMBER)
+var _author_stats: HBoxContainer
 var _follow: Button
 var _filter: OptionButton
 var _status: Label
@@ -121,19 +122,22 @@ func _ready() -> void:
 	_filter.custom_minimum_size.x = 145
 	_filter.item_selected.connect(func(_index: int): _apply_filter())
 	toolbar.add_child(_filter)
+	_banner.add_theme_stylebox_override("panel", UiStyle.plate(UiStyle.SLOT, 12, 8))
+	var author_row := UiStyle.row(10)
+	_banner.add_child(author_row)
+	_author.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_author.size_flags_horizontal = SIZE_EXPAND_FILL
+	author_row.add_child(_author)
 	if foreign:
 		for label in ["Новое", "Популярное за неделю", "Популярное за всё время", "От подписок", "Избранное"]:
 			_feed.add_item(label)
 		_feed.item_selected.connect(func(_index: int): _creator_page(""))
 		toolbar.add_child(_feed)
-		_banner.add_child(UiStyle.button("К каталогу", _creator_page.bind("")))
+		author_row.add_child(UiStyle.button("К каталогу", _creator_page.bind("")))
 		_follow = UiStyle.button("Подписаться", _toggle_follow)
-		_banner.add_child(_follow)
+		author_row.add_child(_follow)
 	else:
 		_feed.free()
-	_summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_summary.size_flags_horizontal = SIZE_EXPAND_FILL
-	_banner.add_child(_summary)
 	_banner.hide()
 	layout.add_child(_banner)
 	_status = UiStyle.notice("", 14, UiStyle.PINK)
@@ -280,7 +284,7 @@ func _make_slots(layout: VBoxContainer) -> void:
 		frame.custom_minimum_size.y = 102
 		frame.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.NESTED, UiStyle.LINE, 1, 8, 6, 8))
 		if i == VICTORY:
-			frame.add_theme_stylebox_override("panel", UiStyle.box(Color("#34221cee"), UiStyle.AMBER, 1, 8, 6, 8))
+			frame.add_theme_stylebox_override("panel", UiStyle.box(Color("#62442a"), UiStyle.AMBER, 1, 8, 6, 8))
 		panel.add_child(frame)
 		_slots.append(frame)
 		var details := UiStyle.row(7)
@@ -313,17 +317,26 @@ func _make_card(move: Dictionary) -> void:
 	card.size_flags_horizontal = SIZE_EXPAND_FILL
 	card.custom_minimum_size.x = CARD_WIDTH
 	card.mouse_default_cursor_shape = CURSOR_POINTING_HAND
-	card.add_theme_stylebox_override("panel", UiStyle.box(Color("#171618ec"), UiStyle.LINE, 1, 10, 9, 8))
+	card.add_theme_stylebox_override("panel", UiStyle.plate(UiStyle.STEEL, 14, 12))
 	_grid.add_child(card)
 	_cards[move.id] = card
 	card.move = move
 	var col := UiStyle.column(6)
 	col.mouse_filter = MOUSE_FILTER_IGNORE
 	card.add_child(col)
-	var image := UiStyle.texture(_rest_texture, Vector2(0, 186))
+	var image := UiStyle.texture(_rest_texture, Vector2(0, 144))
 	col.add_child(image)
+	var stage := ColorRect.new()
+	stage.show_behind_parent = true
+	stage.mouse_filter = MOUSE_FILTER_IGNORE
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://game/ui/heroes/hero_stage.gdshader")
+	material.set_shader_parameter("accent", {"attack": Color("#247ed0"), "block": Color("#149b91"), "victory": Color("#bb5ac6")}[move.kind])
+	stage.material = material
+	image.add_child(stage)
+	stage.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	card.image = image
-	var name := UiStyle.title(move.name, 17)
+	var name := UiStyle.heading(move.name, 17)
 	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name.mouse_filter = MOUSE_FILTER_PASS
 	name.tooltip_text = move.name
@@ -495,9 +508,15 @@ func _show_stats(info: Dictionary) -> void:
 	_banner.visible = not info.is_empty()
 	if info.is_empty():
 		return
-	_summary.text = "%s   ·   Подписчики %d   ·   Публикации %d   ·   Скачивания %d   ·   Лайки %d" % [
-		info.name, info.followers, info.publications, info.downloads, info.likes]
-	_summary.tooltip_text = _summary.text
+	_author.text = str(info.name)
+	_author.tooltip_text = _author.text
+	var author_row := _author.get_parent()
+	if _author_stats:
+		author_row.remove_child(_author_stats)
+		_author_stats.queue_free()
+	_author_stats = UiStyle.library_metrics(info)
+	author_row.add_child(_author_stats)
+	author_row.move_child(_author_stats, 1)
 	if foreign:
 		_follow.set_meta("following", info.following)
 		_follow.text = "Отписаться" if info.following else "Подписаться"
@@ -918,7 +937,7 @@ func _highlight_slots() -> void:
 		var style := _slots[i].get_theme_stylebox("panel") as StyleBoxFlat
 		var tween := _slots[i].create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tween.tween_property(style, "border_color", edge, .15)
-		tween.tween_property(style, "bg_color", Color("#5e3529f0") if selected else (Color("#34221cee") if i == VICTORY else UiStyle.NESTED), .15)
+		tween.tween_property(style, "bg_color", Color("#a32f2b") if selected else (Color("#62442a") if i == VICTORY else UiStyle.NESTED), .15)
 		tween.tween_property(_slots[i], "modulate:a", opacity, .15)
 		_slot_tweens[i] = tween
 

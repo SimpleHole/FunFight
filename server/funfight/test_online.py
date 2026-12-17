@@ -305,7 +305,7 @@ class OnlineTest(unittest.IsolatedAsyncioTestCase):
                     if message["t"] == kind and check(message):
                         return message
 
-    async def find(self, ws, kind, hero="eclipse", moves=None, **extra):
+    async def find(self, ws, kind, hero="gorn/Gorn.glb", moves=None, **extra):
         await self.send(ws, kind, v=CATALOG["protocol"], hero=hero,
                         hero_version=CATALOG["hero_versions"][hero],
                         moves=moves if moves is not None else ["s0", "s1", "s2", "s3"], **extra)
@@ -313,6 +313,37 @@ class OnlineTest(unittest.IsolatedAsyncioTestCase):
     async def ready(self, ws, ids=()):
         await self.send(ws, "want", ids=list(ids))
         await self.send(ws, "ready")
+
+    async def test_ranked_queue_is_separate_and_only_it_changes_scores(self):
+        from friends import Friends
+        self.game.friends = Friends(":memory:")
+        self.addCleanup(self.game.friends.db.close)
+        for kind, ranked in (("create", False), ("queue", False), ("queue", True)):
+            if ranked:
+                casual = await self.client()
+                await self.find(casual, "queue", friend_key="c"*64, nickname="В")
+                await self.until(casual, "waiting")
+            a, b = await self.client(), await self.client()
+            await self.find(a, kind, ranked=ranked, friend_key="a"*64, nickname="А")
+            code = (await self.until(a, "waiting"))["code"]
+            await self.find(b, "join" if code else "queue", ranked=ranked,
+                            code=code, friend_key="b"*64, nickname="Б")
+            await self.until(a, "paired")
+            await self.until(b, "paired")
+            await self.ready(a)
+            await self.ready(b)
+            await self.until(a, "state")
+            await self.send(b, "leave")
+            result = await self.until(a, "result")
+            self.assertEqual(result["rating"], {"points": 1025, "delta": 25} if ranked else {})
+        async with connect(f"ws://127.0.0.1:{self.port}/friends") as ws:
+            await self.send(ws, "auth", key="b"*64, name="Б")
+            await self.until(ws, "friends")
+            await self.send(ws, "leaderboard")
+            board = await self.until(ws, "leaderboard")
+            self.assertEqual(board["own"]["points"], 975)
+            self.assertEqual(len(board["rows"]), 2)
+            self.assertEqual(board["rows"][0]["name"], "А")
 
     async def test_evolution_resume_selection(self):
         a, b = await self.client(), await self.client()
@@ -411,10 +442,10 @@ class OnlineTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.until(a, "waiting"))["code"], "")
         await self.find(c, "create")
         code = (await self.until(c, "waiting"))["code"]
-        await self.find(b, "queue", "aster")
-        await self.find(d, "join", "aster", code=code)
+        await self.find(b, "queue", "frog_veteran/Veteran.glb")
+        await self.find(d, "join", "frog_veteran/Veteran.glb", code=code)
         paired = await self.until(a, "paired")
-        self.assertEqual([p["hero"] for p in paired["players"]], ["eclipse", "aster"])
+        self.assertEqual([p["hero"] for p in paired["players"]], ["gorn/Gorn.glb", "frog_veteran/Veteran.glb"])
         await self.until(b, "paired")
         private = await self.until(c, "paired")
         await self.until(d, "paired")

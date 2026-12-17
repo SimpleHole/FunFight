@@ -33,3 +33,27 @@ class FriendsTest(TestCase):
             self.assertEqual(social.can_invite(alice, bob), "friend_offline")
             self.assertEqual(social.request(bob, alice), "already_friends")
             social.db.close()
+
+    def test_leaderboard_and_personal_place(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "scores.db"
+            social = Friends(path)
+            ids = [social.identify(f"{i:064x}", str(i)) for i in range(102)]
+            self.assertEqual(social.record_result(ids[0], ids[0]), {})
+            self.assertEqual(social.leaderboard(ids[0]), {"rows": [], "own": {}})
+            for player in ids[1:]:
+                social.record_result(player, ids[0])
+            social.db.close()
+            social = Friends(path)
+            board = social.leaderboard(ids[0])
+            self.assertEqual(len(board["rows"]), 100)
+            self.assertEqual(board["own"]["place"], 102)
+            self.assertEqual(board["own"]["losses"], 101)
+            self.assertEqual(board["rows"][0]["points"], 1025)
+            self.assertEqual(board["own"]["points"], 1000 - 101 * 25)
+            changes = social.record_result(ids[0], ids[1])
+            self.assertEqual((changes[ids[0]]["delta"], changes[ids[1]]["delta"]), (25, -25))
+            own = social.leaderboard(ids[1])["own"]
+            self.assertEqual((own["streak"], own["best"]), (0, 1))
+            self.assertEqual(own["points"], 1000)
+            social.db.close()

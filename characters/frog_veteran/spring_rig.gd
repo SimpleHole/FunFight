@@ -1,14 +1,16 @@
 extends RefCounted
 
-# Five moving sections and a terminal joint on each ribbon.
+# Chest-mounted scarf. Keep the two tips free to trail behind the torso.
 const CHAINS := [
-	["Spring_ScarfHigh", 6, 340.0, 17.0, .68, .58, .028, 11.0, .98, [0, 1, 2]],
-	["Spring_ScarfLow", 6, 290.0, 16.0, .77, .64, .024, 13.0, .69, [0, 1, 2]],
+	["Spring_ScarfLong", 7, 510.0, 29.0, 3.2, .38, .029, 7.0, .0, [0, 1, 2, 3], -1.0],
+	["Spring_ScarfShort", 7, 605.0, 32.0, 2.4, .31, .023, 6.0, .0, [0, 1, 2, 3], -1.0],
 ]
+# Capsules in model rest space along the upper back, ribs, belt and shoulder.
 const COLLIDERS := [
-	["Head", Vector3(0, .674, .042), Vector3(0, .74, .026), .126],
-	["RightArm", Vector3(-.137, .544, -.003), Vector3(-.203, .428, .006), .061],
-	["Chest", Vector3(0, .485, 0), Vector3(0, .565, 0), .107],
+	["Chest", Vector3(-.21, .89, -.073), Vector3(.20, .89, -.073), .161],
+	["Spine2", Vector3(-.17, .741, -.063), Vector3(.16, .741, -.063), .164],
+	["Hips", Vector3(-.19, .527, -.06), Vector3(.18, .527, -.06), .159],
+	["RightArm", Vector3(-.36, .88, 0), Vector3(-.49, .74, .044), .162],
 ]
 
 static func is_valid(rig: Skeleton3D) -> bool:

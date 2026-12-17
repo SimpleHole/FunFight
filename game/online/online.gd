@@ -13,6 +13,9 @@ const Connection = preload("res://game/online/connection.gd")
 const Duel = preload("res://game/online/duel.gd")
 const FriendsClient = preload("res://game/online/friends_client.gd")
 
+const RATING_MODE := 4
+const MATCH_MODES := ["classic", "random", "trial", "evolution", "classic"]
+
 const ERRORS := {
 	"evolution": "Для «Эволюции» обновите игру.",
 	"invalid_code": "Лобби с таким кодом недоступно.",
@@ -21,6 +24,7 @@ const ERRORS := {
 	"friend_required": "Пригласить на дуэль можно друга.",
 	"friend_offline": "Друг сейчас не в сети.",
 	"friends_unavailable": "Приглашения друзьям сейчас недоступны.",
+	"ranked_unavailable": "Сервер не смог открыть ваш рейтинг. Попробуйте ещё раз.",
 }
 
 var arena: Arena
@@ -62,6 +66,10 @@ var _invite_target := ""
 var _result_opponent := ""
 var _friend_pending := false
 var _clip_count := 0
+const Portrait = preload("res://game/ui/heroes/portrait.gd")
+var _lobby := Control.new()
+var _opponent := UiStyle.heading("?", 98, UiStyle.AMBER)
+var _rival_name := UiStyle.heading("Соперник", 21)
 var _panel: PanelContainer
 var _title: Label
 var _status: Label
@@ -87,17 +95,38 @@ func _ready() -> void:
 	if social != null:
 		social.changed.connect(_update_result_friend)
 		social.feedback.connect(_friend_feedback)
+	add_child(_lobby)
+	_lobby.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_lobby.mouse_filter = MOUSE_FILTER_IGNORE
+	UiStyle.banner(_lobby, "ЛОББИ")
+	var hero := str(profiles.profile.get("hero", Heroes.DEFAULT_ID))
+	var face := Portrait.new(Vector2(289, 327))
+	UiStyle.place(face, _lobby, Vector2(49, 223))
+	face.show_hero(hero)
+	var rival := UiStyle.glass_panel()
+	UiStyle.place(rival, _lobby, Vector2(942, 223), Vector2(289, 327))
+	_opponent.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_opponent.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	rival.add_child(_opponent)
+	var me := UiStyle.heading(Heroes.display_name(hero, Heroes.path_for(hero)), 21)
+	for tag: Label in [me, _rival_name]:
+		tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tag.add_theme_stylebox_override("normal", UiStyle.plate(UiStyle.SLOT))
+		UiStyle.place(tag, _lobby, Vector2(49 if tag == me else 942, 568), Vector2(289, 60))
 	var center := CenterContainer.new()
 	center.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(center)
+	_lobby.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.offset_top = 54
+	center.offset_top = 145
 	_panel = UiStyle.glass_panel()
-	_panel.custom_minimum_size.x = 484
+	_panel.custom_minimum_size.x = 520
 	center.add_child(_panel)
 	var content := UiStyle.column(12)
 	_panel.add_child(content)
-	_title = UiStyle.heading("Онлайн 1 на 1", 36)
+	_title = UiStyle.heading("ОНЛАЙН  1 × 1", 28, UiStyle.AMBER)
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(_title)
 	_connection = UiStyle.title("Подключение не установлено", 13, UiStyle.MUTED)
 	content.add_child(_connection)
@@ -120,17 +149,19 @@ func _ready() -> void:
 	_mode.add_item("Что выпало, тем и дерись · общий каталог")
 	_mode.add_item("Арсенал · 6 атак, парирование и рывки")
 	_mode.add_item("Эволюция · до трёх побед")
+	_mode.add_item("Рейтинг · правила обычной дуэли", RATING_MODE)
 	_mode.select(initial_mode)
 	_buttons.add_child(_mode)
 	_share.text = "Добавить мои слоты в раздачу этого матча"
-	_share.visible = _mode.selected in [1, 3]
 	_share.button_pressed = share_on_open
-	_mode.item_selected.connect(func(index: int): _share.visible = index in [1, 3])
 	_buttons.add_child(_share)
-	_buttons.add_child(UiStyle.button("Найти соперника", func(): _begin("queue"), true))
-	_buttons.add_child(UiStyle.button("Создать приватное лобби", func(): _begin("create")))
+	var search := UiStyle.button("Найти соперника", func(): _begin("queue"), true)
+	_buttons.add_child(search)
+	var private_lobby := UiStyle.column(10)
+	_buttons.add_child(private_lobby)
+	private_lobby.add_child(UiStyle.button("Создать приватное лобби", func(): _begin("create")))
 	var join_row := UiStyle.row(8)
-	_buttons.add_child(join_row)
+	private_lobby.add_child(join_row)
 	_code = UiStyle.field("Код приглашения", 8)
 	_code.size_flags_horizontal = SIZE_EXPAND_FILL
 	join_row.add_child(_code)
@@ -142,6 +173,14 @@ func _ready() -> void:
 		if not _join_button.disabled:
 			_join()
 	)
+	var update_mode := func(index: int):
+		var ranked := index == RATING_MODE
+		_title.text = "РЕЙТИНГ  1 × 1" if ranked else "ОНЛАЙН  1 × 1"
+		search.text = "Найти рейтинговый матч" if ranked else "Найти соперника"
+		private_lobby.visible = not ranked
+		_share.visible = index in [1, 3]
+	_mode.item_selected.connect(update_mode)
+	update_mode.call(_mode.selected)
 	_cancel = UiStyle.button("Главное меню", _cancel_pressed)
 	content.add_child(_cancel)
 	_ui()
@@ -203,8 +242,10 @@ func _prepare_intent(kind: String, code: String) -> void:
 			var id := Clips.digest(data)
 			_own_assets[id] = data
 			moves.append(id)
-	_intent = {"advanced": true, "evolution": true, "share": _share.visible and _share.button_pressed, "mode": ["classic", "random", "trial", "evolution"][_mode.selected], "t": kind, "v": int(Catalog.protocol), "hero": hero,
+	_intent = {"advanced": true, "evolution": true, "share": _share.visible and _share.button_pressed, "mode": MATCH_MODES[_mode.selected], "t": kind, "v": int(Catalog.protocol), "hero": hero,
 		"hero_version": Catalog.hero_versions[hero], "moves": moves, "code": code}
+	if kind == "queue" and _mode.selected == RATING_MODE:
+		_intent.ranked = true
 	if social != null:
 		social.attach_to(_intent)
 	if not _invite_target.is_empty():
@@ -223,6 +264,9 @@ func _message(msg: Dictionary) -> void:
 					_back_to_lobby("Обновите игру до версии сервера.")
 				return
 			if _phase == "connecting":
+				if _intent.get("ranked", false) and not msg.get("ranked", false):
+					_back_to_lobby("На этом сервере нет отдельного режима «Рейтинг».")
+					return
 				if not msg.get("advanced", false) and _intent.mode == "trial" and _intent.t != "join":
 					if search_on_open:
 						_intent.mode = "classic"
@@ -241,6 +285,8 @@ func _message(msg: Dictionary) -> void:
 			_wait_limit = int(msg.timeout)
 			_invite.text = str(msg.code)
 			_status.text = "Поиск соперника…" if _invite.text.is_empty() else "Отправьте код приглашения сопернику."
+			if _mode.selected == RATING_MODE and _invite.text.is_empty():
+				_status.text = "Поиск рейтингового матча…"
 			if not _invite_target.is_empty():
 				_status.text = "Приглашение отправлено. Ожидаем друга…"
 			_ui()
@@ -298,7 +344,7 @@ func _message(msg: Dictionary) -> void:
 			if _leave_until > 0:
 				_return_to_menu()
 			elif _phase in ["loading", "fight"]:
-				_result(int(msg.winner), str(msg.reason), str(msg.get("opponent", "")), str(msg.get("dance_author", "")))
+				_result(int(msg.winner), str(msg.reason), str(msg.get("opponent", "")), str(msg.get("dance_author", "")), msg.get("rating", {}))
 		"left":
 			_return_to_menu()
 		"error":
@@ -313,6 +359,8 @@ func _prepare_match(msg: Dictionary) -> void:
 	_side = int(msg.side)
 	_token = str(msg.token)
 	_players = msg.players
+	var other := str(_players[1 - _side].hero)
+	_rival_name.text = Heroes.display_name(other, Heroes.path_for(other))
 	_intent.mode = msg.get("mode", "classic")
 	_intent.advanced = msg.get("advanced", false)
 	_victories = [{}, {}]
@@ -430,7 +478,10 @@ func _update_loading() -> void:
 func _start_duel() -> void:
 	_phase = "fight"
 	_own_assets.clear()
-	_panel.hide()
+	_lobby.hide()
+	for child in _lobby.get_children():
+		if child is Portrait:
+			child.queue_free()
 	bout_started.emit()
 	arena.start_duel(_side)
 	_duel = Duel.new()
@@ -492,7 +543,7 @@ func _lost() -> void:
 	elif _phase in ["connecting", "waiting", "loading"]:
 		_back_to_lobby("Связь с игровым сервером потеряна. Попробуйте снова.")
 
-func _result(winner: int, reason: String, opponent := "", dance_author := "") -> void:
+func _result(winner: int, reason: String, opponent := "", dance_author := "", rating := {}) -> void:
 	_phase = "result"
 	if reason != "fight":
 		_net.stop()
@@ -517,12 +568,14 @@ func _result(winner: int, reason: String, opponent := "", dance_author := "") ->
 		description = _duel.result_details()
 		if winner in [0, 1] and _victories[winner].has("take") and not dance_author.is_empty():
 			description += "\nАвтор победного танца · " + dance_author
+	if not rating.is_empty():
+		description += "\nРейтинг  %d  (%+d)" % [rating.points, rating.delta]
 	if _duel != null:
 		var actions := UiStyle.column(6)
 		var buttons := UiStyle.row(8)
 		actions.add_child(buttons)
 		if reason == "fight":
-			_rematch = UiStyle.button("Реванш", func():
+			_rematch = UiStyle.button("Реванш без рейтинга" if _intent.get("ranked", false) else "Реванш", func():
 				_rematch.disabled = true
 				_rematch.text = "Ждём ответа…"
 				_net.send({"t": "rematch"})
@@ -597,6 +650,7 @@ func _back_to_lobby(message: String) -> void:
 	_pending_models.clear()
 	_clips = [{}, {}]
 	_players.clear()
+	_rival_name.text = "Соперник"
 	_token = ""
 	arena.end_duel()
 	_ui()

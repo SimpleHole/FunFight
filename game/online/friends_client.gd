@@ -1,6 +1,9 @@
 extends Node
 
 signal changed
+signal standings(data: Dictionary)
+
+var ratings_available := false
 signal feedback(action: String, player_id: String, code: String)
 
 const Connection = preload("res://game/online/connection.gd")
@@ -25,6 +28,7 @@ var incoming: Array = []
 var outgoing: Array = []
 var invites: Array = []
 var connected := false
+var connecting := false
 var reconnecting := false
 var _account := ""
 var _key := ""
@@ -54,6 +58,7 @@ func start(profiles: Profiles) -> void:
 	if address.begins_with("wss://") or address.begins_with("ws://127.0.0.1:"):
 		_endpoint = address.trim_suffix("/play") + "/friends"
 	if not _key.is_empty() and not _endpoint.is_empty():
+		connecting = true
 		_net.open(_endpoint)
 
 func stop() -> void:
@@ -67,7 +72,9 @@ func stop() -> void:
 	incoming = []
 	outgoing = []
 	invites = []
+	ratings_available = false
 	connected = false
+	connecting = false
 	reconnecting = false
 	_retry_delay = 1500
 	set_process(false)
@@ -108,17 +115,25 @@ func mark_seen() -> void:
 	if connected and not ids.is_empty():
 		_net.send({"t": "seen", "ids": ids})
 
+func request_standings() -> void:
+	if ratings_available:
+		_net.send({"t": "leaderboard"})
+
 func _receive(message: Dictionary) -> void:
 	match message.get("t"):
 		"friends_connected":
 			_net.send({"t": "auth", "key": _key, "name": _name})
+		"leaderboard":
+			standings.emit(message)
 		"friends":
+			ratings_available = message.get("ratings", false)
 			player_id = message.id
 			friends = message.friends
 			incoming = message.incoming
 			outgoing = message.outgoing
 			invites = message.invites
 			connected = true
+			connecting = false
 			reconnecting = false
 			_retry_delay = 1500
 			changed.emit()
@@ -126,7 +141,9 @@ func _receive(message: Dictionary) -> void:
 			feedback.emit(message.action, message.id, message.code)
 
 func _lost() -> void:
+	ratings_available = false
 	connected = false
+	connecting = false
 	invites = []
 	for friend: Dictionary in friends:
 		friend.online = false

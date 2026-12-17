@@ -53,6 +53,7 @@ class Player:
         self.advanced = False
         self.share = False
         self.mode = "classic"
+        self.ranked = False
         self.victory_sent = False
         self.dance_author = ""
         self.id = secrets.token_hex(16)
@@ -111,6 +112,7 @@ class Peer:
 
 class Match:
     def __init__(self, players, now, exchange=None):
+        self.ranked = False
         self.exchange = exchange
         self.mode = players[0].mode if players else "classic"
         self.advanced = self.mode in ("trial", "random") and all(p.advanced for p in players)
@@ -355,7 +357,8 @@ class Game:
         peer = Peer(socket, ip, monotonic())
         self.peers.add(peer)
         writer = asyncio.create_task(peer.write())
-        peer.send("connected", v=self.catalog["protocol"], advanced=True, evolution=True)
+        peer.send("connected", v=self.catalog["protocol"], advanced=True, evolution=True,
+                  ranked=self.friends is not None)
         try:
             async for raw in socket:
                 now = monotonic()
@@ -509,6 +512,7 @@ class Game:
         player.mode = message.get("mode", "classic")
         if player.mode not in ("classic", "random", "trial", "evolution"):
             return False
+        player.ranked = kind == "queue" and player.mode == "classic" and message.get("ranked") is True
         player.evolution = message.get("evolution") is True
         if player.mode == "evolution" and not player.evolution:
             peer.send("error", code="evolution")
@@ -519,6 +523,9 @@ class Game:
                 player.social_id = self.friends.identify(message.get("friend_key"), message.get("nickname"))
             except sqlite3.Error:
                 logging.warning("Friends database unavailable for matchmaking")
+        if player.ranked and not player.social_id:
+            peer.send("error", code="ranked_unavailable")
+            return True
         player.loadout = {k: message[k] for k in ("hero", "hero_version", "moves")}
         code = None
         other = None
@@ -534,9 +541,16 @@ class Game:
                 peer.send("error", code="invalid_code")
                 return True
         elif kind == "queue":
-            other = next((row for row in self.db.execute(
-                "SELECT player FROM waiting WHERE code IS NULL AND expires>? ORDER BY joined",
-                (now,)) if self.waiting_players[row[0]].mode == player.mode), None)
+            for row in self.db.execute(
+                "SELECT player FROM waiting WHERE code IS NULL AND expires>? ORDER BY joined", (now,)
+            ):
+                waiting = self.waiting_players[row[0]]
+                if waiting.mode != player.mode or waiting.ranked != player.ranked:
+                    continue
+                if player.ranked and waiting.social_id == player.social_id:
+                    continue
+                other = row
+                break
         elif kind == "create":
             if message.get("invite_id"):
                 recipient = message["invite_id"]
@@ -557,7 +571,7 @@ class Game:
                 for participant in (opponent, player):
                     if not participant.share:
                         participant.loadout["moves"] = ["s0", "s1", "s2", "s3"]
-            self.pair([opponent, player], now)
+            self.pair([opponent, player], now, ranked=player.ranked)
         else:
             self.waiting_players[player.id] = player
             timeout = 180 if code else 120
@@ -568,8 +582,9 @@ class Game:
             peer.send("waiting", code=code or "", timeout=timeout)
         return True
 
-    def pair(self, players, now, replay=False):
+    def pair(self, players, now, replay=False, ranked=False):
         match = Match(players, now, self.exchange)
+        match.ranked = ranked
         self.matches.add(match)
         for side, fighter in enumerate(players):
             fighter.partner = None
@@ -707,6 +722,13 @@ class Game:
             self.finish(match, opponent if match.players[opponent].peer is not None else -1, reason)
 
     def finish(self, match, winner, reason):
+        changes = {}
+        if match.ranked and self.friends and winner in (0, 1) and match.bout is not None:
+            try:
+                changes = self.friends.record_result(match.players[winner].social_id,
+                                                     match.players[1-winner].social_id)
+            except sqlite3.Error:
+                logging.exception("Could not save duel ratings")
         terminal = match.snapshot() if match.bout is not None else None
         for side, player in enumerate(match.players):
             self.tokens.pop(player.token, None)
@@ -723,6 +745,7 @@ class Game:
                     player.peer.enqueue(terminal)
                 opponent = match.players[1 - side].social_id
                 player.peer.send("result", winner=winner, reason=reason,
+                                 rating=changes.get(player.social_id, {}),
                                  dance_author=match.players[winner].dance_author if reason == "fight" else "",
                                  opponent=opponent if terminal is not None and opponent != player.social_id else "")
         match.assets.clear()

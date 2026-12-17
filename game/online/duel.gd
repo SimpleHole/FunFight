@@ -52,7 +52,7 @@ var _notice: Label
 var _connection: Label
 var _round_label: Label
 var _win_markers: Array[Array] = []
-var _marker_empty := UiStyle.box(Color("#241d22"), UiStyle.LINE, 1, 0, 0, 2)
+var _marker_empty := UiStyle.box(Color("#152236"), UiStyle.LINE, 1, 0, 0, 2)
 var _marker_filled := [
 	UiStyle.box(UiStyle.AMBER, Color.TRANSPARENT, 0, 0, 0, 2),
 	UiStyle.box(UiStyle.PINK, Color.TRANSPARENT, 0, 0, 0, 2),
@@ -67,6 +67,8 @@ func _ready() -> void:
 	_build_health(1)
 	if advanced:
 		_tips = UiStyle.title(Controls.hints(keys), 15, UiStyle.INK)
+		_tips.add_theme_stylebox_override("normal", UiStyle.plate(UiStyle.SLOT, 14, 5))
+		_tips.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_tips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		UiStyle.place(_tips, self, Vector2(80, 652), Vector2(1120, 55))
 	_round_label = _center_line(14, 15)
@@ -83,7 +85,7 @@ func _build_health(index: int) -> void:
 	var round_markers := []
 	for _i in _goal:
 		var marker := Panel.new()
-		marker.custom_minimum_size = Vector2(12, 5)
+		marker.custom_minimum_size = Vector2(16, 9)
 		marker.size_flags_vertical = SIZE_SHRINK_CENTER
 		marker.mouse_filter = MOUSE_FILTER_IGNORE
 		marker.add_theme_stylebox_override("panel", _marker_empty)

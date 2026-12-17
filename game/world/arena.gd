@@ -23,6 +23,7 @@ var _debris: Array[RigidBody3D] = []
 var actor := Fighter.new()
 var rival: Fighter
 var camera := Camera3D.new()
+var _courtyard := preload("res://game/world/castle.gd").new()
 var effects := Effects.new()
 var _body := CharacterBody3D.new()
 var _rim_light: OmniLight3D
@@ -47,6 +48,8 @@ func _ready() -> void:
 	_body.add_child(collider)
 	_body.add_child(actor)
 	add_child(camera)
+	effects.impact_seen.connect(_courtyard.react)
+	add_child(_courtyard)
 	add_child(effects)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.current = true
@@ -56,6 +59,7 @@ func set_mode(mode: String, immediate := false) -> void:
 	clear_falls()
 	_mode = mode
 	stage.set_view(mode)
+	stage.visible = mode != "training"
 	var next_position := Vector3(1.35, .015, .45)
 	var facing := -.32
 	if mode == "training":
@@ -94,6 +98,7 @@ func start_duel(side: int) -> void:
 	set_duel_pose(true, 1.55 if side == 0 else -1.55, -1 if side == 0 else 1)
 	_mode = "duel"
 	stage.set_view("training")
+	stage.hide()
 	present(1.0)
 
 func set_duel_pose(other: bool, x: float, facing: int) -> void:
@@ -199,8 +204,22 @@ func present(delta: float) -> void:
 	var alpha := 1.0 - exp(-delta * 7)
 	_camera_target = _camera_target.lerp(target, alpha)
 	camera.size = lerpf(camera.size, size, alpha)
+	var battle := _mode in ["duel", "training"]
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE if battle else Camera3D.PROJECTION_ORTHOGONAL
+	if battle:
+		camera.fov = 43
+		var distance := camera.size * .5 / tan(deg_to_rad(camera.fov * .5))
+		offset = Vector3(0, distance * .086, distance)
 	camera.position = _camera_target + offset
 	camera.look_at(_camera_target)
+	if _courtyard.visible != battle:
+		_courtyard.visible = battle
+		_environment.fog_sky_affect = .06 if battle else 1.0
+		_environment.fog_light_color = Color("#576aa2") if battle else Color("#232629")
+		_environment.fog_density = .018 if battle else .011
+	if _courtyard.visible:
+		var elapsed := delta if effects.process_mode != Node.PROCESS_MODE_DISABLED else 0.0
+		_courtyard.advance(elapsed)
 
 func apply_graphics(shadows: bool, glow: bool) -> void:
 	_environment.glow_enabled = glow
@@ -245,7 +264,7 @@ func _build_room() -> void:
 	# The apron lies below the deck. Invisible gameplay walls never trap a falling body.
 	_static_box(self, Vector3(0, -.37, 0), Vector3(29, .2, 17), Knockout.FLOOR)
 	for side in [-1, 1]:
-		var lamp := stage._stone_lantern(stage._outdoors, Vector3(side * (DECK.x * .5 + .45), -.27, -.14))
+		var lamp := stage._stone_lantern(self, Vector3(side * (DECK.x * .5 + .45), -.27, -.14))
 		_lanterns.append(lamp)
 		var sensor := Area3D.new()
 		sensor.collision_layer = 0
@@ -321,8 +340,10 @@ func knock_out(target: Fighter, direction: float, command: int) -> void:
 	falls[target] = fall
 	add_child(fall)
 	fall.launch(target, direction, command)
+	_courtyard.celebrate()
 
 func clear_falls() -> void:
+	_courtyard.reset_round()
 	for fall: Knockout in falls.values():
 		fall.restore()
 	falls.clear()

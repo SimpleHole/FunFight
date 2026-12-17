@@ -22,7 +22,7 @@ func run() -> void:
 	var b = _client("frog-b", Heroes.VETERAN_ID)
 	b._overlay.hide()
 	b.arena.hide()
-	var a = _client("frog-a", Heroes.FROG_ID)
+	var a = _client("frog-a", Heroes.GORN_ID)
 	var old := Controls.validate([KEY_D, KEY_A, KEY_H, KEY_K, KEY_U, KEY_I, KEY_ESCAPE])
 	_check(old[7] == [KEY_SHIFT, KEY_H], "migrate seven keys")
 	a._show_settings()
@@ -91,7 +91,7 @@ func run() -> void:
 	_press(right, "Войти")
 	if not await _until(func(): return left._phase == "fight" and right._phase == "fight", "frogs paired", 15):
 		return
-	_check(a.arena.rival.fighter_id == Heroes.VETERAN_ID and b.arena.rival.fighter_id == Heroes.FROG_ID, "both frog models")
+	_check(a.arena.rival.fighter_id == Heroes.VETERAN_ID and b.arena.rival.fighter_id == Heroes.GORN_ID, "both fighters")
 	_check(Clips.bone_names(a.arena.actor.skeleton) == left._bones and Clips.bone_names(a.arena.rival.skeleton) == left._bones, "compatible SOMA tracks")
 	if not await _round_active(left,1):
 		return

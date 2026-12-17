@@ -43,14 +43,16 @@ func _ready() -> void:
 	_other.setup(self, TARGETS[1], true, false)
 	_other.hide()
 	combat.health_changed.connect(_meters.set_health)
-	var title := UiStyle.heading("ТРЕНИРОВКА", 13, UiStyle.AMBER)
+	var title := UiStyle.heading("ТРЕНИРОВКА", 23)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UiStyle.place(title, self, Vector2(470, 16), Vector2(340, 20))
+	UiStyle.place(title, self, Vector2(470, 10), Vector2(340, 20))
 	_switch = UiStyle.button(TARGETS[0], _cycle_target)
 	_switch.tooltip_text = "Сменить поведение соперника"
-	UiStyle.place(_switch, self, Vector2(495, 42), Vector2(186, 32))
-	UiStyle.place(UiStyle.button("Пауза", _toggle_pause), self, Vector2(691, 42), Vector2(94, 32))
+	UiStyle.place(_switch, self, Vector2(495, 48), Vector2(186, 32))
+	UiStyle.place(UiStyle.button("Пауза", _toggle_pause), self, Vector2(691, 48), Vector2(94, 32))
 	var tips := UiStyle.title(Controls.hints(profiles.profile.keys), 15, UiStyle.INK)
+	tips.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tips.add_theme_stylebox_override("normal", UiStyle.plate(UiStyle.SLOT, 14, 6))
 	tips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiStyle.place(tips, self, Vector2(80, 647), Vector2(1120, 58))
 	for slot in 4:
@@ -249,7 +251,7 @@ func _build_pause() -> void:
 	_pause_overlay.z_index = 2
 	_pause_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var dim := ColorRect.new()
-	dim.color = Color("#100d11c4")
+	dim.color = Color("#091632c4")
 	_pause_overlay.add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := UiStyle.glass_panel()

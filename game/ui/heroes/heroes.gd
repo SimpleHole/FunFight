@@ -6,7 +6,7 @@ const Profiles = preload("res://game/data/profiles.gd")
 const Preview = preload("res://game/ui/heroes/hero_preview.gd")
 const Tile = preload("res://game/ui/heroes/hero_tile.gd")
 const CACHE_LIMIT := 24
-const STAGE_COLORS := [Color("#c2533a"), Color("#a9a6a1"), Color("#cc944f")]
+const STAGE_COLORS := [Color("#2092cf"), Color("#aa47cd"), Color("#f99031"), Color("#1dc9ad")]
 
 var profiles: Profiles
 var thumbnails: Dictionary
@@ -29,12 +29,12 @@ func _ready() -> void:
 	if not _paths.has(_selected):
 		_selected = Models.DEFAULT_ID
 	var glass := PanelContainer.new()
-	glass.add_theme_stylebox_override("panel", UiStyle.box(Color("#100e1170"), UiStyle.LINE, 1, 18, 15, 8))
+	glass.add_theme_stylebox_override("panel", UiStyle.box(Color.TRANSPARENT, Color.TRANSPARENT, 0, 8, 6, 8))
 	add_child(glass)
 	glass.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	glass.offset_left = 38
 	glass.offset_right = -38
-	glass.offset_top = 133
+	glass.offset_top = 150
 	glass.offset_bottom = -23
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -42,8 +42,8 @@ func _ready() -> void:
 	glass.add_child(scroll)
 	_group.alignment = FlowContainer.ALIGNMENT_CENTER
 	_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_group.add_theme_constant_override("h_separation", 36)
-	_group.add_theme_constant_override("v_separation", 24)
+	_group.add_theme_constant_override("h_separation", 24)
+	_group.add_theme_constant_override("v_separation", 15)
 	scroll.add_child(_group)
 	_feedback = UiStyle.title("", 15, UiStyle.AMBER)
 	add_child(_feedback)
@@ -83,7 +83,6 @@ func _build_preview(id: String, packed: PackedScene) -> void:
 		_reject(id)
 		return
 	var preview := Preview.new()
-	preview.play_gallery_animation = true
 	add_child(preview)
 	if not preview.open_model(id, packed):
 		preview.queue_free()
@@ -137,7 +136,6 @@ func _cache_preview(id: String) -> void:
 func _add_tile(id: String, cached: Dictionary) -> void:
 	var tile := Tile.new()
 	tile.hero_name = Models.display_name(id, _paths[id])
-	tile.select_whole_card = not Models.gallery_animation(id).is_empty()
 	tile.stage_color = STAGE_COLORS[_paths.keys().find(id) % STAGE_COLORS.size()]
 	tile.thumbnail = cached.get("texture")
 	tile.silhouette = cached.get("silhouette")

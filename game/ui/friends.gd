@@ -6,6 +6,9 @@ signal join_requested(code: String, mode: int, share: bool)
 const UiStyle = preload("res://game/ui/skin.gd")
 const Friends = preload("res://game/online/friends_client.gd")
 
+const Portrait = preload("res://game/ui/heroes/portrait.gd")
+var nickname := ""
+var hero_id := ""
 var social: Friends
 var _bell: Button
 var _id: Button
@@ -19,19 +22,30 @@ var _mode := 2
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
-	var center := CenterContainer.new()
-	center.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(center)
-	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	center.offset_top = 56
+	UiStyle.banner(self, "ДРУЗЬЯ")
+	var layout := UiStyle.row(20)
+	UiStyle.place(layout, self, Vector2(79, 174), Vector2(1122, 464))
+	var account := UiStyle.glass_panel()
+	account.custom_minimum_size.x = 398
+	layout.add_child(account)
+	var identity := UiStyle.column(12)
+	account.add_child(identity)
+	var face := Portrait.new(Vector2(220, 187))
+	face.size_flags_horizontal = SIZE_SHRINK_CENTER
+	identity.add_child(face)
+	face.show_hero(hero_id)
+	var player := UiStyle.heading(nickname, 23)
+	player.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	player.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	identity.add_child(player)
 	var panel := UiStyle.glass_panel()
-	panel.custom_minimum_size.x = 582
-	center.add_child(panel)
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
+	layout.add_child(panel)
 	var content := UiStyle.column(12)
 	panel.add_child(content)
 	var header := UiStyle.row(12)
 	content.add_child(header)
-	var title := UiStyle.heading("Друзья", 34)
+	var title := UiStyle.heading("Друзья", 26)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	header.add_child(title)
 	_bell = UiStyle.button("🔔", _toggle_requests)
@@ -40,10 +54,12 @@ func _ready() -> void:
 	header.add_child(_bell)
 
 	_id = UiStyle.button("", _copy_id)
-	_id.size_flags_horizontal = SIZE_SHRINK_BEGIN
-	content.add_child(_id)
+	_id.clip_text = true
+	_id.add_theme_font_size_override("font_size", 15)
+	_id.tooltip_text = "Скопировать ID"
+	identity.add_child(_id)
 	var add_row := UiStyle.row(8)
-	content.add_child(add_row)
+	identity.add_child(add_row)
 	_input = UiStyle.field("ID друга", 16)
 	_input.size_flags_horizontal = SIZE_EXPAND_FILL
 	_input.text_changed.connect(func(_text: String): _update_add())
@@ -53,7 +69,7 @@ func _ready() -> void:
 	add_row.add_child(_add)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 260
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	content.add_child(scroll)
 	_list = UiStyle.column(8)
@@ -92,7 +108,7 @@ func _refresh() -> void:
 	_bell.text = "К списку" if _requests else ("🔔  %d" % unread if unread > 0 else "🔔")
 	if not _requests and not social.invites.is_empty():
 		_bell.text += "  •"
-	_id.text = "Мой ID  %s  ·  Скопировать" % social.player_id if social.player_id else "Мой ID появится после подключения"
+	_id.text = "ID  %s  ·  Копировать" % social.player_id if social.player_id else "Мой ID появится после подключения"
 	_id.disabled = social.player_id.is_empty()
 	_update_add()
 	for item in _list.get_children():
@@ -110,12 +126,17 @@ func _refresh() -> void:
 
 func _show_friends() -> void:
 	if social.friends.is_empty() and social.connected:
-		_list.add_child(UiStyle.title("У вас пока нет друзей", 16, UiStyle.MUTED))
+		_list.add_child(UiStyle.texture(UiStyle.SHIELD, Vector2(80, 80)))
+		var hint := UiStyle.heading("Добавьте друга по ID", 20)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_list.add_child(hint)
 	for friend: Dictionary in social.friends:
 		var id: String = friend.id
 		var status := "В сети" if friend.online else "Не в сети"
 		var entry := UiStyle.button("%s  ·  %s" % [friend.name, status], _select_friend.bind(id))
 		entry.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		entry.clip_text = true
+		entry.custom_minimum_size.y = 58
 		_list.add_child(entry)
 		if id == _selected:
 			var mode := OptionButton.new()

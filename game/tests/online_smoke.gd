@@ -24,11 +24,11 @@ func run() -> void:
 			_community = true
 		elif arg == "--friends":
 			_test_friends = true
-	var a = _client("fighter-a", Heroes.RED_FIGHTER_ID)
+	var a = _client("fighter-a", Heroes.GORN_ID)
 	if a != null and "--offline" in OS.get_cmdline_user_args():
 		await _offline(a)
 		return
-	var b = _client("fighter-b", Heroes.DEMON_ID)
+	var b = _client("fighter-b", Heroes.VETERAN_ID)
 	if a == null or b == null:
 		quit(1)
 		return
@@ -61,7 +61,7 @@ func run() -> void:
 			quit(1)
 			return
 
-	_press(a._screen, "⚔   ИГРАТЬ")
+	_press(a._screen, "В БОЙ")
 	var left := _online(a)
 	if not await _until(func(): return left._phase == "waiting", "public search"):
 		return
@@ -81,8 +81,8 @@ func run() -> void:
 	_press(right, "Войти")
 	if not await _until(func(): return left._phase == "fight" and right._phase == "fight", "both clients ready"):
 		return
-	_check(a.arena.actor.fighter_id == Heroes.RED_FIGHTER_ID and a.arena.rival.fighter_id == Heroes.DEMON_ID
-		and b.arena.actor.fighter_id == Heroes.DEMON_ID and b.arena.rival.fighter_id == Heroes.RED_FIGHTER_ID,
+	_check(a.arena.actor.fighter_id == Heroes.GORN_ID and a.arena.rival.fighter_id == Heroes.VETERAN_ID
+		and b.arena.actor.fighter_id == Heroes.VETERAN_ID and b.arena.rival.fighter_id == Heroes.GORN_ID,
 		"both hero models")
 	if not _fixture.is_empty():
 		_check(not right._victories[0].is_empty() and left._victories[0].seconds == right._victories[0].seconds, "verified personal victory on both clients")
@@ -111,7 +111,10 @@ func run() -> void:
 	if not await _until(func(): return int(left._duel._last.f[1][5]) == 2, "opponent block synced"):
 		return
 	_slot(left, 0)
-	if not await _until(func(): return int(right._duel._last.f[1][9]) > 0, "confirmed block contact"):
+	# Both clients must have received the impact before comparing their snapshots.
+	var contact_received := func():
+		return int(right._duel._last.f[1][9]) > 0 and int(left._duel._last.f[1][9]) > 0
+	if not await _until(contact_received, "confirmed block contact"):
 		return
 	_check(int(right._duel._last.f[1][3]) == 100 and bool(left._duel._last.f[1][10]), "block prevents damage")
 
@@ -192,8 +195,8 @@ func run() -> void:
 			return
 		b._show_menu()
 
-	_press(a._screen, "⚔   ИГРАТЬ")
-	_press(b._screen, "⚔   ИГРАТЬ")
+	_press(a._screen, "В БОЙ")
+	_press(b._screen, "В БОЙ")
 	left = _online(a)
 	right = _online(b)
 	var downloads := [0]
@@ -370,7 +373,7 @@ func _markers_match(client: Online, expected: Array) -> bool:
 	return true
 
 func _offline(game: Node) -> void:
-	_press(game._screen, "⚔   ИГРАТЬ")
+	_press(game._screen, "В БОЙ")
 	var online := _online(game)
 	var unavailable := func():
 		return online._phase == "idle" and "сервером потеряна" in online._status.text

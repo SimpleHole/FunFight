@@ -1,11 +1,12 @@
 extends Node
 
 const Weather = preload("res://game/world/weather.gd")
+const Portrait = preload("res://game/ui/heroes/portrait.gd")
 const Home = preload("res://game/ui/home.gd")
 const Logo = preload("res://game/assets/branding/funfight_badge.png")
-const Wordmark = preload("res://game/assets/branding/funfight_wordmark.png")
-const RankBadge = preload("res://game/assets/branding/unranked_badge.png")
-const NavAccent = preload("res://game/ui/nav_accent.gdshader")
+const Wordmark = preload("res://game/assets/branding/funfight_wordmark.svg")
+const Standings = preload("res://game/ui/standings.gd")
+var _backdrop: TextureRect
 const Settings = preload("res://game/ui/settings.gd")
 const Preferences = preload("res://game/data/preferences.gd")
 const Arena = preload("res://game/world/arena.gd")
@@ -139,48 +140,49 @@ func _base(page: String, mode: String) -> void:
 	_key_buttons.clear()
 	arena.effects.process_mode = Node.PROCESS_MODE_INHERIT
 	arena.set_mode(mode, true)
-	arena.actor.visible = page in ["auth", "training"]
+	arena.actor.visible = page == "training"
 	_screen = Control.new()
 	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_screen.theme = UiStyle.theme()
 	_overlay.add_child(_screen)
 	_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_screen.modulate.a = .32
-	_screen.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) 		.tween_property(_screen, "modulate:a", 1.0, .22)
-	var weather_scene := Weather.Scene.HALL
-	if page in ["menu", "online", "training", "profile", "settings", "friends"]:
-		weather_scene = Weather.Scene.COURTYARD
-	Weather.add_atmosphere(_screen, weather_scene)
+	var fade := _screen.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	fade.tween_property(_screen, "modulate:a", 1.0, .22)
+	if page == "training":
+		Weather.add_atmosphere(_screen, Weather.Scene.COURTYARD)
+	else:
+		_backdrop = UiStyle.backdrop(_screen, UiStyle.PODIUM if page == "menu" else UiStyle.COURTYARD)
 	if page not in ["auth", "training"]:
 		_build_navigation()
 
 func _build_navigation() -> void:
 	_top_bar = PanelContainer.new()
 	_top_bar.z_index = 1
-	var chrome := UiStyle.box(Color("#101011f9"), Color("#ad8a734a"), 0, 20, 0, 0)
-	chrome.border_width_bottom = 1
+	var chrome := UiStyle.plate(UiStyle.NAV, 14, 5)
 	_top_bar.add_theme_stylebox_override("panel", chrome)
 	_screen.add_child(_top_bar)
 	_top_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	_top_bar.offset_bottom = 53
+	_top_bar.offset_bottom = 69
 	var items := UiStyle.row(4)
 	_top_bar.add_child(items)
 	var brand := UiStyle.row(8)
-	brand.custom_minimum_size.x = 154
+	brand.custom_minimum_size.x = 146
 	brand.add_child(UiStyle.texture(Logo, Vector2(36, 36)))
-	brand.add_child(UiStyle.texture(Wordmark, Vector2(104, 37)))
+	brand.add_child(_wordmark(Vector2(104, 37)))
 	items.add_child(brand)
 	items.add_child(_navigation_tab("Главное", "menu", _show_menu))
 	items.add_child(_navigation_tab("Тренировка", "training", _start_training))
 	items.add_child(_navigation_tab("Библиотека", "moves", func(): _show_studio(false)))
 	items.add_child(_navigation_tab("Герои", "heroes", _show_heroes))
+	items.add_child(_navigation_tab("Топ", "top", _show_top))
 	items.add_child(_navigation_tab("Профиль", "profile", _show_profile))
 	_friends_tab = _navigation_tab("Друзья", "friends", _show_friends)
 	items.add_child(_friends_tab)
 	_update_friends_tab()
 	items.add_child(_navigation_tab("Настройки", "settings", _show_settings))
 	var exit := UiStyle.navigation_tab("⏻", get_tree().quit, false, true)
-	_flat_navigation(exit)
+	exit.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	exit.tooltip_text = "Выход из игры"
 	exit.accessibility_name = "Выход из игры"
 	exit.custom_minimum_size.x = 36
@@ -189,52 +191,32 @@ func _build_navigation() -> void:
 
 func _navigation_tab(title: String, page: String, action: Callable) -> Button:
 	var active := _page == page
-	var tab := UiStyle.navigation_tab(title, action)
+	var tab := UiStyle.navigation_tab(title, action, active)
 	tab.custom_minimum_size.y = 52
 	tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tab.add_theme_font_size_override("font_size", 15)
-	tab.add_theme_color_override("font_color", UiStyle.INK if active else UiStyle.MUTED)
-	_flat_navigation(tab)
-	if active:
-		var accent := ColorRect.new()
-		accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		accent.show_behind_parent = true
-		var material := ShaderMaterial.new()
-		material.shader = NavAccent
-		accent.material = material
-		tab.add_child(accent)
-		accent.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tab.add_theme_font_size_override("font_size", 14)
+	tab.add_theme_stylebox_override("normal", UiStyle.plate(UiStyle.RED, 7, 0) if active else StyleBoxEmpty.new())
+	tab.add_theme_stylebox_override("hover", UiStyle.plate(UiStyle.RED if active else UiStyle.SLOT, 7, 0))
+	tab.add_theme_stylebox_override("pressed", UiStyle.plate(UiStyle.RED, 7, 0))
 	return tab
 
-func _frame_background() -> void:
-	UiStyle.shade(_screen, Vector2(0, .20), Vector2(0, 1),
-		[Color("#0c0b0e33"), Color("#0707089e")], [0, 1])
-
-func _flat_navigation(tab: Button) -> void:
-	var flat := StyleBoxEmpty.new()
-	flat.content_margin_left = 14
-	flat.content_margin_right = 14
-	for state in ["normal", "hover", "pressed"]:
-		tab.add_theme_stylebox_override(state, flat)
-	var focus := UiStyle.box(Color.TRANSPARENT, UiStyle.AMBER, 0, 14, 0, 0)
-	focus.border_width_bottom = 1
-	tab.add_theme_stylebox_override("focus", focus)
-	tab.add_theme_color_override("font_hover_color", UiStyle.INK)
-	tab.add_theme_color_override("font_pressed_color", UiStyle.AMBER)
+func _wordmark(dimensions: Vector2) -> TextureRect:
+	var logo := UiStyle.texture(Wordmark, dimensions)
+	logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return logo
 
 func _show_auth() -> void:
 	_base("auth", "menu")
-	UiStyle.shade(_screen, Vector2(0, 0), Vector2(.72, 0),
-		[Color("#0c0c0edb"), Color("#0c0c0e0f")], [0, 1])
-	UiStyle.place(UiStyle.heading("Вход в игру", 61), _screen, Vector2(54, 146))
+	UiStyle.place(_wordmark(Vector2(375, 130)), _screen, Vector2(452, 134))
+	UiStyle.banner(_screen, "ВХОД В ИГРУ")
 	var panel := UiStyle.glass_panel()
-	UiStyle.place(panel, _screen, Vector2(55, 243), Vector2(440, 0))
+	UiStyle.place(panel, _screen, Vector2(400, 263), Vector2(480, 0))
 	var col := UiStyle.column(12)
 	panel.add_child(col)
 	var login := UiStyle.field("Логин", 32)
 	var password := UiStyle.field("Пароль", 128)
 	password.secret = true
-	var field_focus := UiStyle.box(Color.TRANSPARENT, Color("#8b8279"), 1, 12, 7, 12)
+	var field_focus := UiStyle.box(Color.TRANSPARENT, UiStyle.AMBER, 1, 12, 7, 12)
 	for field in [login, password]:
 		field.add_theme_stylebox_override("focus", field_focus)
 		field.add_theme_color_override("caret_color", UiStyle.INK)
@@ -269,9 +251,12 @@ func _show_menu() -> void:
 	home.hero_id = str(profiles.profile.get("hero", HeroModels.DEFAULT_ID))
 	home.notice = _notice
 	home.friends_requested.connect(_show_friends)
-	home.create_requested.connect(_show_studio.bind(true))
-	home.play_requested.connect(_show_online.bind(true))
-	home.lobby_requested.connect(_show_online.bind(false))
+	home.social = _friends
+	home.library_requested.connect(_show_studio.bind(false))
+	home.heroes_requested.connect(_show_heroes)
+	home.top_requested.connect(_show_top)
+	home.play_requested.connect(func(mode: int): _show_online(true, "", "", mode))
+	home.lobby_requested.connect(func(mode: int): _show_online(false, "", "", mode))
 	_notice = ""
 	_screen.add_child(home)
 	home.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -290,6 +275,7 @@ func _show_online(search: bool, invite_id := "", join_code := "", mode := 2, sha
 	online.join_on_open = join_code
 	online.menu_requested.connect(_show_menu, CONNECT_DEFERRED)
 	online.bout_started.connect(_top_bar.hide)
+	online.bout_started.connect(_backdrop.hide)
 	_screen.add_child(online)
 	online.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -298,6 +284,8 @@ func _show_friends() -> void:
 		return
 	_base("friends", "home")
 	var page := FriendsPage.new()
+	page.hero_id = str(profiles.profile.get("hero", HeroModels.DEFAULT_ID))
+	page.nickname = profiles.profile.nickname
 	page.social = _friends
 	page.invite_requested.connect(func(id: String, mode: int, share: bool): _show_online(false, id, "", mode, share), CONNECT_DEFERRED)
 	page.join_requested.connect(func(code: String, mode: int, share: bool): _show_online(false, "", code, mode, share), CONNECT_DEFERRED)
@@ -318,7 +306,7 @@ func _show_heroes() -> void:
 	if _page == "heroes":
 		return
 	_base("heroes", "gallery")
-	_frame_background()
+	UiStyle.banner(_screen, "ГЕРОИ")
 	var gallery := Heroes.new()
 	gallery.profiles = profiles
 	gallery.thumbnails = _hero_thumbnails
@@ -327,33 +315,37 @@ func _show_heroes() -> void:
 
 func _show_profile() -> void:
 	_base("profile", "passage")
-	_frame_background()
-	UiStyle.place(UiStyle.display_title("ПРОФИЛЬ", 39), _screen, Vector2(95, 133))
+	UiStyle.banner(_screen, "ПРОФИЛЬ")
 	var cards := UiStyle.row(15)
 	_screen.add_child(cards)
 	cards.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cards.offset_left = 94
 	cards.offset_right = -100
-	cards.offset_top = 218
-	cards.offset_bottom = -104
+	cards.offset_top = 176
+	cards.offset_bottom = -65
 
+	var identity := UiStyle.column(11)
+	identity.custom_minimum_size.x = 365
+	cards.add_child(identity)
+	var avatar := profiles.avatar()
+	if avatar:
+		var photo := UiStyle.texture(avatar, Vector2(0, 262))
+		photo.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		identity.add_child(photo)
+	else:
+		var portrait := Portrait.new(Vector2(0, 262))
+		portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		identity.add_child(portrait)
+		portrait.show_hero(str(profiles.profile.get("hero", HeroModels.DEFAULT_ID)))
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = 413
 	panel.add_theme_stylebox_override("panel", UiStyle.card_frame())
-	cards.add_child(panel)
-	var col := UiStyle.column(19)
+	var col := UiStyle.column(13)
 	panel.add_child(col)
-	var account := UiStyle.row(17)
-	col.add_child(account)
-	var avatar := _avatar_badge(122)
-	avatar.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	account.add_child(avatar)
-	var form := UiStyle.column(7)
-	form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	account.add_child(form)
-	form.add_child(UiStyle.title("Никнейм", 15, UiStyle.MUTED))
+	var form := UiStyle.row(10)
+	col.add_child(form)
 	var nickname := UiStyle.field("Никнейм", 32)
 	nickname.text = profiles.profile.nickname
+	nickname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	form.add_child(nickname)
 	var feedback := UiStyle.notice("", 14)
 	feedback.custom_minimum_size.y = 19
@@ -383,8 +375,10 @@ func _show_profile() -> void:
 			feedback.text = profiles.error
 	)
 	_screen.add_child(picker)
-	form.add_child(UiStyle.button("Сменить аватар", func(): picker.popup_centered_ratio(.7)))
-	col.add_child(feedback)
+	var change := UiStyle.button("Сменить аватар", func(): picker.popup_centered_ratio(.7))
+	change.custom_minimum_size.y = 56
+	identity.add_child(change)
+	identity.add_child(feedback)
 	var stats := UiStyle.row(12)
 	stats.add_child(_profile_stat("Приёмы", profiles.profile.moves.size(), UiStyle.INK))
 	stats.add_child(_profile_stat("Тренировки", int(profiles.profile.trainings), UiStyle.INK))
@@ -400,52 +394,40 @@ func _show_profile() -> void:
 	)
 	slot.clip_text = true
 	slot.tooltip_text = "Посмотреть или заменить победную анимацию"
-	col.add_child(slot)
-	cards.add_child(_rating_card())
+	var details := UiStyle.column(10)
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.add_child(details)
+	details.add_child(panel)
+	var standings := Standings.new(_friends, profiles.exchange_key())
+	standings.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(standings)
+	slot.theme_type_variation = "PrimaryButton"
+	slot.custom_minimum_size.y = 53
+	details.add_child(slot)
 
-func _rating_card() -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", UiStyle.card_frame())
-	var content := UiStyle.column(9)
-	panel.add_child(content)
-	content.add_child(UiStyle.display_title("РЕЙТИНГ", 24))
-	var divider := HSeparator.new()
-	divider.add_theme_stylebox_override("separator", UiStyle.box(Color("#8a3931")))
-	content.add_child(divider)
-	var glyph := UiStyle.texture(RankBadge, Vector2(167, 183))
-	glyph.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	content.add_child(glyph)
-	var state := UiStyle.display_title("Без рейтинга", 31)
-	state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	content.add_child(state)
-	var hint := UiStyle.title("Рейтинговых матчей пока нет.", 15, UiStyle.MUTED)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	content.add_child(hint)
-	return panel
+func _show_top() -> void:
+	_base("top", "passage")
+	UiStyle.banner(_screen, "ТОП 100")
+	var board := Standings.new(_friends)
+	_screen.add_child(board)
+	board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board.offset_left = 94
+	board.offset_right = -94
+	board.offset_top = 148
+	board.offset_bottom = -48
 
 func _profile_stat(caption: String, count: int, color: Color) -> Control:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.NESTED, UiStyle.LINE, 1, 12, 8, 14))
-	var content := UiStyle.column(3)
-	content.add_child(UiStyle.heading(str(count), 30, color))
-	content.add_child(UiStyle.title(caption, 14, UiStyle.MUTED))
+	panel.add_theme_stylebox_override("panel", UiStyle.plate(UiStyle.SLOT, 12, 7))
+	var content := UiStyle.row(10)
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_child(UiStyle.heading(str(count), 21, color))
+	var label := UiStyle.title(caption, 15, UiStyle.MUTED)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	content.add_child(label)
 	panel.add_child(content)
 	return panel
-
-func _avatar_badge(pixels: int) -> Control:
-	var texture := profiles.avatar()
-	if texture:
-		return UiStyle.texture(texture, Vector2(pixels, pixels))
-	var badge := PanelContainer.new()
-	badge.custom_minimum_size = Vector2(pixels, pixels)
-	badge.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.NESTED, UiStyle.LINE, 1, 0, 0, roundi(pixels * .29)))
-	var label := UiStyle.heading(str(profiles.profile.nickname).left(1).to_upper(), roundi(pixels * .47))
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	badge.add_child(label)
-	return badge
 
 func _sign_out() -> void:
 	if job != null:
@@ -462,7 +444,6 @@ func _show_settings() -> void:
 	if _page == "settings":
 		return
 	_base("settings", "passage")
-	_frame_background()
 	var settings := Settings.new()
 	settings.values = preferences.values.duplicate()
 	settings.nickname = profiles.profile.nickname
@@ -513,17 +494,14 @@ func _update_bindings() -> void:
 
 func _show_studio(creating: bool, foreign := false, reveal_id := "") -> void:
 	_base("moves", "preview")
-	UiStyle.shade(_screen, Vector2(0, .0), Vector2(.58, .0),
-		[Color("#0e0d10b5"), Color("#100d1000")], [0, 1])
-	UiStyle.shade(_screen, Vector2(0, .73), Vector2(0, 1),
-		[Color("#100d1000"), Color("#100d108d")], [0, 1])
+	UiStyle.banner(_screen, "СТУДИЯ ПРИЁМОВ" if creating else "БИБЛИОТЕКА")
 	var tabs := UiStyle.row(3)
-	UiStyle.place(tabs, _screen, Vector2(38, 67))
+	UiStyle.place(tabs, _screen, Vector2(38, 93))
 	tabs.add_child(UiStyle.navigation_tab("Свои", func(): _show_studio(false), not foreign, true))
 	tabs.add_child(UiStyle.navigation_tab("Чужие", func(): _show_studio(false, true), foreign, true))
 	if not foreign:
 		var subtabs := UiStyle.row(3)
-		UiStyle.place(subtabs, _screen, Vector2(38, 109))
+		UiStyle.place(subtabs, _screen, Vector2(950, 93))
 		subtabs.add_child(UiStyle.navigation_tab("Коллекция", func(): _show_studio(false), not creating, true))
 		subtabs.add_child(UiStyle.navigation_tab("Создать", func(): _show_studio(true), creating, true))
 	var content: Control
@@ -550,7 +528,7 @@ func _show_studio(creating: bool, foreign := false, reveal_id := "") -> void:
 	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	content.offset_left = 38
 	content.offset_right = -38
-	content.offset_top = 110 if foreign else 155
+	content.offset_top = 155
 	content.offset_bottom = -24
 
 func _start_training() -> void:

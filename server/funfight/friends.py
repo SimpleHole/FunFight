@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosed
 KEY = re.compile(r"[a-f0-9]{64}")
 PLAYER_ID = re.compile(r"[A-F0-9]{16}")
 RELATION_LIMIT = 64
+RATING_DELTA = 25
 
 
 class Friends:
@@ -25,6 +26,15 @@ class Friends:
             CREATE TABLE IF NOT EXISTS players (
                 id TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, name TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ratings (
+                id TEXT PRIMARY KEY REFERENCES players(id),
+                points INTEGER NOT NULL DEFAULT 1000,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                best INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS standings ON ratings(points DESC, wins DESC, id);
             CREATE TABLE IF NOT EXISTS relationships (
                 low TEXT NOT NULL REFERENCES players(id),
                 high TEXT NOT NULL REFERENCES players(id),
@@ -57,6 +67,41 @@ class Friends:
             self._notify_contacts(player)
         return player
 
+    def record_result(self, winner, loser):
+        if not winner or not loser or winner == loser:
+            return {}
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.db.executemany("INSERT OR IGNORE INTO ratings(id) VALUES(?)", [(winner,), (loser,)])
+            scores = dict(self.db.execute("SELECT id, points FROM ratings WHERE id IN (?,?)",
+                                          (winner, loser)))
+            delta = RATING_DELTA
+            self.db.execute("""UPDATE ratings SET points=points+?, wins=wins+1,
+                streak=streak+1, best=max(best, streak+1) WHERE id=?""", (delta, winner))
+            self.db.execute("""UPDATE ratings SET points=points-?, losses=losses+1,
+                streak=0 WHERE id=?""", (delta, loser))
+            self.db.commit()
+        except sqlite3.Error:
+            self.db.rollback()
+            raise
+        return {winner: dict(points=scores[winner]+delta, delta=delta),
+                loser: dict(points=scores[loser]-delta, delta=-delta)}
+
+    def leaderboard(self, player):
+        cursor = self.db.execute("""SELECT r.id, p.name, points, wins, losses, streak, best
+            FROM ratings r JOIN players p ON p.id=r.id
+            ORDER BY points DESC, wins DESC, r.id LIMIT 100""")
+        fields = [field[0] for field in cursor.description]
+        rows = [dict(zip(fields, row), place=i) for i, row in enumerate(cursor, 1)]
+        own = next((row for row in rows if row["id"] == player), None)
+        if own is None:
+            row = self.db.execute("""SELECT r.id, p.name, points, wins, losses, streak, best,
+                1 + (SELECT count(*) FROM ratings x WHERE
+                    (x.points, x.wins, x.id < r.id) > (r.points, r.wins, 0))
+                FROM ratings r JOIN players p ON p.id=r.id WHERE r.id=?""", (player,)).fetchone()
+            own = dict(zip(fields + ["place"], row)) if row else {}
+        return dict(rows=rows, own=own)
+
     def contacts(self, player):
         return self.db.execute("""
             SELECT p.id, p.name, r.sender, r.accepted, r.unread FROM relationships r
@@ -82,7 +127,7 @@ class Friends:
                 name = self.db.execute("SELECT name FROM players WHERE id=?", (sender,)).fetchone()[0]
                 invites.append({"id": sender, "name": name, "code": code, "mode": mode})
             data = json.dumps({
-                "t": "friends", "id": player, "friends": friends,
+                "t": "friends", "ratings": True, "id": player, "friends": friends,
                 "incoming": incoming, "outgoing": outgoing, "invites": invites,
             }, separators=(",", ":"))
             for peer in peers:
@@ -197,6 +242,9 @@ class Friends:
                     self._notify_contacts(player)
                     continue
                 target = message.get("id")
+                if action == "leaderboard":
+                    peer.send("leaderboard", **self.leaderboard(player))
+                    continue
                 if action == "request":
                     result = self.request(player, target)
                 elif action == "answer":
